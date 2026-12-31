@@ -109,7 +109,7 @@ impl PolicyEngine {
             };
         }
 
-        // 5. Already approved by a human (via tray, Jarvis UI, Telegram, or voice confirm).
+        // 5. Already approved by a human (via tray, MCP client, or voice confirm).
         if req.approved_id.is_some() {
             return PolicyDecision::Allow;
         }

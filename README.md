@@ -16,13 +16,13 @@
 | **VoxTray** | `http://127.0.0.1:4829` | **Ears** — local dual-channel audio & TinyASR transcripts |
 | **FrameTray** | `http://127.0.0.1:4830` | **Eyes** — DXGI/screen capture, dHash dedup, contact sheets & FFmpeg DVR |
 | **DeskTray** | `http://127.0.0.1:4831` | **Hands** — UIA3 `@e` ref-graph, raw Chrome CDP `@w` ref-graph, `SendInput`, kill switch |
-| **Jarvis (`jarvisd`)** | `http://127.0.0.1:4789` | **Brain** — missions, autonomy tiers, realtime voice, Telegram/Teams approval relays |
+| **Any MCP Client** | stdio / HTTP | **Brain** — Claude Desktop, Cursor, VS Code, Copilot SDK, or custom orchestrators |
 
 ---
 
 ## Why DeskTray Exists
 
-When `jarvisd` runs as a 24/7 Windows Service (Session 0), Windows isolates it from your interactive desktop — it cannot read UIA trees, capture windows, or send clicks. DeskTray runs in your **user session** as a tiny headless tray daemon and exposes safe, structured MCP tools back to `jarvisd` (or any MCP client).
+Background services (such as Windows Services running in Session 0) are isolated from your interactive desktop — they cannot read UIA trees, capture windows, or send clicks. DeskTray runs in your **user session** as a tiny headless tray daemon and exposes safe, structured MCP tools to any local or remote MCP client.
 
 ### New-Age Design Highlights
 
@@ -58,7 +58,7 @@ cargo run -- tree
 cargo run -- act open_app --app notepad --dry-run
 ```
 
-## Connect to Jarvis (`data/mcp.json`)
+## Connect to Any MCP Client (`mcp.json`)
 
 ```json
 {

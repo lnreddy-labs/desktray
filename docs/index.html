@@ -835,7 +835,7 @@
         <div class="section-label">Composable Local AI OS</div>
         <h2>One Constellation. Four Tiny Rust Daemons.</h2>
         <p class="section-sub">
-          Because a Windows Service (Session 0) cannot touch your interactive desktop, DeskTray runs in your user session alongside VoxTray and FrameTray — feeding clean MCP tools straight into Jarvis or any MCP client.
+          Because background services (such as Windows Session 0 services) cannot touch your interactive desktop, DeskTray runs in your user session alongside VoxTray and FrameTray — exposing clean MCP tools to any AI client or orchestrator.
         </p>
 
         <div class="constellation">
@@ -872,11 +872,11 @@
           <article class="daemon-card">
             <div class="daemon-top">
               <span class="daemon-role">Brain</span>
-              <span class="port-tag">:4789</span>
+              <span class="port-tag">MCP</span>
             </div>
-            <h3>Jarvis</h3>
-            <p>Orchestrator daemon with missions, budgets, realtime voice bridge, and Telegram/Teams approval relays.</p>
-            <a class="daemon-link" href="https://github.com/lnreddy-labs/Jarvis" target="_blank" rel="noopener">View Jarvis →</a>
+            <h3>Any MCP Client</h3>
+            <p>Plug into Claude Desktop, Cursor, VS Code, Copilot SDK, or your own agent orchestrator over stdio or Streamable HTTP.</p>
+            <a class="daemon-link" href="#mcp">View 14 Tools →</a>
           </article>
         </div>
       </div>
@@ -973,7 +973,7 @@
         <div class="section-label">Native Model Context Protocol</div>
         <h2>14 Ready-to-Use MCP Tools</h2>
         <p class="section-sub">
-          Same exact JSON-RPC 2.0 dual-transport convention as VoxTray and FrameTray. Works directly with Jarvis, Claude Desktop, Cursor, and VS Code.
+          Same exact JSON-RPC 2.0 dual-transport convention as VoxTray and FrameTray. Works directly with Claude Desktop, Cursor, VS Code, Copilot SDK, and custom agents.
         </p>
 
         <div class="table-wrap">
@@ -1018,7 +1018,7 @@
           <div class="code-header">
             <div class="code-tabs" role="tablist" aria-label="Setup snippets">
               <button class="code-tab active" role="tab" aria-selected="true" data-code="build">Build &amp; Run</button>
-              <button class="code-tab" role="tab" aria-selected="false" data-code="mcpcfg">Jarvis mcp.json</button>
+              <button class="code-tab" role="tab" aria-selected="false" data-code="mcpcfg">mcp.json</button>
               <button class="code-tab" role="tab" aria-selected="false" data-code="cdp">Chrome CDP</button>
               <button class="code-tab" role="tab" aria-selected="false" data-code="rest">REST API</button>
             </div>
@@ -1080,7 +1080,7 @@ curl -X POST http://127.0.0.1:4831/api/v1/abort</pre>
       <div class="footer-links">
         <a href="https://lnreddy-labs.github.io/voxtray/" target="_blank" rel="noopener">VoxTray</a>
         <a href="https://lnreddy-labs.github.io/frametray/" target="_blank" rel="noopener">FrameTray</a>
-        <a href="https://github.com/lnreddy-labs/Jarvis" target="_blank" rel="noopener">Jarvis</a>
+        <a href="https://github.com/lnreddy-labs/desktray/releases" target="_blank" rel="noopener">Releases</a>
         <a href="https://github.com/lnreddy-labs/desktray" target="_blank" rel="noopener">GitHub</a>
       </div>
     </div>
