@@ -25,11 +25,12 @@ use windows::Win32::UI::Accessibility::{
     UIA_ValueValuePropertyId,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    RegisterHotKey, SendInput, SetFocus, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
-    KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+    RegisterHotKey, SendInput, SetFocus, HOT_KEY_MODIFIERS, INPUT, INPUT_0, INPUT_KEYBOARD,
+    INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOD_ALT, MOD_CONTROL,
+    MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
     MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEINPUT, VIRTUAL_KEY,
-    VK_CONTROL, VK_F12, VK_MENU, VK_RETURN, VK_SHIFT, VK_TAB, VK_ESCAPE, VK_BACK, VK_SPACE,
-    VK_LWIN,
+    VK_BACK, VK_CONTROL, VK_ESCAPE, VK_F1, VK_F10, VK_F11, VK_F12, VK_F2, VK_F3, VK_F4, VK_F5,
+    VK_F6, VK_F7, VK_F8, VK_F9, VK_LWIN, VK_MENU, VK_PAUSE, VK_RETURN, VK_SHIFT, VK_SPACE, VK_TAB,
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -51,22 +52,27 @@ impl WindowsBackend {
     }
 }
 
-/// Spawn a dedicated message-loop thread that listens for the global kill-switch hotkey (`F12`).
+/// Spawn a dedicated message-loop thread that listens for the global kill-switch hotkey
+/// (defaults to `Ctrl+Shift+F12`, since Windows reserves bare `F12` for the debugger).
 pub fn spawn_kill_switch_listener(
     hotkey_name: &str,
     on_trigger: impl Fn(String) + Send + Sync + 'static,
     shutdown: CancellationToken,
 ) {
     let label = hotkey_name.to_string();
-    let vk = match hotkey_name.trim().to_ascii_uppercase().as_str() {
-        "F12" => VK_F12,
-        _ => VK_F12,
+    let Some((mods, vk)) = parse_hotkey(&label) else {
+        tracing::warn!(
+            "invalid kill-switch hotkey '{label}' (try e.g. 'Ctrl+Shift+F12')"
+        );
+        return;
     };
     std::thread::spawn(move || unsafe {
-        if RegisterHotKey(HWND::default(), KILL_SWITCH_HOTKEY_ID, Default::default(), vk.0 as u32)
-            .is_err()
+        if let Err(err) =
+            RegisterHotKey(HWND::default(), KILL_SWITCH_HOTKEY_ID, mods | MOD_NOREPEAT, vk.0 as u32)
         {
-            tracing::warn!("failed to register global kill-switch hotkey {label}");
+            tracing::warn!(
+                "failed to register global kill-switch hotkey '{label}': {err} (Windows reserves bare F12 for the debugger; try 'Ctrl+Shift+F12')"
+            );
             return;
         }
         tracing::info!("registered global kill-switch hotkey: {label}");
@@ -81,6 +87,43 @@ pub fn spawn_kill_switch_listener(
             }
         }
     });
+}
+
+fn parse_hotkey(spec: &str) -> Option<(HOT_KEY_MODIFIERS, VIRTUAL_KEY)> {
+    let mut mods = HOT_KEY_MODIFIERS(0);
+    let mut key: Option<VIRTUAL_KEY> = None;
+    for raw in spec.split('+') {
+        let tok = raw.trim().to_ascii_uppercase();
+        if tok.is_empty() {
+            continue;
+        }
+        match tok.as_str() {
+            "CTRL" | "CONTROL" => mods |= MOD_CONTROL,
+            "SHIFT" => mods |= MOD_SHIFT,
+            "ALT" => mods |= MOD_ALT,
+            "WIN" | "SUPER" | "META" => mods |= MOD_WIN,
+            "F1" => key = Some(VK_F1),
+            "F2" => key = Some(VK_F2),
+            "F3" => key = Some(VK_F3),
+            "F4" => key = Some(VK_F4),
+            "F5" => key = Some(VK_F5),
+            "F6" => key = Some(VK_F6),
+            "F7" => key = Some(VK_F7),
+            "F8" => key = Some(VK_F8),
+            "F9" => key = Some(VK_F9),
+            "F10" => key = Some(VK_F10),
+            "F11" => key = Some(VK_F11),
+            "F12" => key = Some(VK_F12),
+            "ESC" | "ESCAPE" => key = Some(VK_ESCAPE),
+            "PAUSE" | "BREAK" => key = Some(VK_PAUSE),
+            "SPACE" => key = Some(VK_SPACE),
+            s if s.len() == 1 && s.as_bytes()[0].is_ascii_alphanumeric() => {
+                key = Some(VIRTUAL_KEY(s.as_bytes()[0] as u16));
+            }
+            _ => return None,
+        }
+    }
+    key.map(|vk| (mods, vk))
 }
 
 #[async_trait]

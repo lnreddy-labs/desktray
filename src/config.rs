@@ -294,7 +294,7 @@ fn default_frametray_url() -> String {
 }
 
 fn default_kill_switch_hotkey() -> String {
-    "F12".to_string()
+    "Ctrl+Shift+F12".to_string()
 }
 
 fn default_max_ax_nodes() -> usize {

@@ -1,6 +1,6 @@
 [package]
 name = "desktray"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "100% local, tray-only Windows UI Automation & raw Chrome CDP actuation daemon in pure Rust with native MCP, REST, WebSocket, SSE, and Webhook APIs — the hands companion to VoxTray and FrameTray."
 license = "MIT"

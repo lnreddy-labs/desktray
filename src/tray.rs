@@ -29,7 +29,7 @@ pub fn run_tray_loop(engine: DeskTrayEngine, rt: Handle) -> Result<()> {
     let mode_observe = MenuItem::new("Mode: Observe (Read-Only)", true, None);
     let mode_confirm = MenuItem::new("Mode: Confirm (Default)", true, None);
     let mode_execute = MenuItem::new("Mode: Execute", true, None);
-    let abort_item = MenuItem::new("Abort / Kill Switch (F12)", true, None);
+    let abort_item = MenuItem::new("Abort / Kill Switch (Ctrl+Shift+F12)", true, None);
     let reset_item = MenuItem::new("Resume (Clear Halt)", true, None);
     let quit_item = MenuItem::new("Quit DeskTray", true, None);
 

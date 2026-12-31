@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-31
+
+### Fixed
+- **CDP `@w` actions routed directly to Chrome CDP with JS fallback:** Actions targeting `@wN` (`click`, `double_click`, `right_click`, `invoke`, `focus`, `type_text`, `set_value`) now route directly to `CdpClient` instead of falling through to the desktop UIA3 backend (`node '@w5' has no bounding rectangle`). Each CDP call uses a single persistent WebSocket session (`DOM.enable` → `DOM.scrollIntoViewIfNeeded` → `DOM.getBoxModel` → `Input.dispatchMouseEvent`) with automatic `DOM.resolveNode` + `Runtime.callFunctionOn` JS click/input fallback, and `verify-after-act` now diffs the browser AX tree for `@w` actions.
+- **FrameTray `verify-after-act` integration:** Removed invalid boolean `"save_to_session": false` from `POST /api/v1/capture` (FrameTray expects `Option<Uuid>`), increased capture timeout to `5000ms`, and added warning logs on non-2xx or JSON decode errors so `verification.frametray_reachable` and `pre_frame_id`/`post_frame_id`/`visual_changed` populate correctly.
+- **Windows global kill-switch hotkey registration:** Changed default hotkey from bare `F12` (reserved by Windows for the debugger in `RegisterHotKey`) to `Ctrl+Shift+F12`, implemented full modifier + key chord parsing (`Ctrl`/`Shift`/`Alt`/`Win` + `F1`–`F12`, letters, `Esc`, `Pause`, `Space`) with `MOD_NOREPEAT`, and logged the underlying OS error on failure.
+
+### Changed
+- Documented running a dedicated Chrome CDP profile on a separate port (e.g. `9229`) when regular Chrome already owns `127.0.0.1:9222` (returning `404` on `/json/list`).
+
 ## [0.1.0] - 2026-12-31
 
 ### Added

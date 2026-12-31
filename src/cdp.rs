@@ -1,8 +1,9 @@
 //! Zero-Playwright raw Chrome DevTools Protocol (CDP) WebSocket client.
 //!
-//! Connects directly to a running Chrome/Edge instance exposing `--remote-debugging-port=9222`,
+//! Connects directly to a running Chrome/Edge instance exposing `--remote-debugging-port=<port>`,
 //! discovers tabs via `/json/list`, extracts compact `Accessibility.getFullAXTree` snapshots
-//! indexed as `@w1..@wN`, and executes DOM/input actions directly over WebSocket.
+//! indexed as `@w1..@wN`, and executes DOM/input actions on a single WebSocket session per call
+//! with `DOM.scrollIntoViewIfNeeded` + `DOM.getBoxModel` and automatic JS fallback.
 
 use anyhow::{anyhow, Context, Result};
 use chrono::Utc;
@@ -10,11 +11,12 @@ use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::time::Duration;
-use tokio_tungstenite::{connect_async, tungstenite::Message};
+use tokio::net::TcpStream;
+use tokio_tungstenite::{connect_async, tungstenite::Message, MaybeTlsStream, WebSocketStream};
 use uuid::Uuid;
 
 use crate::config::CdpConfig;
-use crate::models::{AxNode, AxSnapshot, BrowserTab, Rect, RefScope};
+use crate::models::{ActionKind, AxNode, AxSnapshot, BrowserTab, RefScope};
 use crate::platform::compute_tree_hash;
 
 #[derive(Clone)]
@@ -36,6 +38,112 @@ struct CdpTarget {
     ws_url: Option<String>,
 }
 
+/// Persistent single-tab CDP WebSocket session so `DOM.enable` / `DOM.focus` state
+/// persists across related commands within one action.
+struct CdpSession {
+    socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    timeout: Duration,
+    next_id: u64,
+}
+
+impl CdpSession {
+    async fn connect(ws_url: &str, timeout: Duration) -> Result<Self> {
+        let (socket, _) = connect_async(ws_url)
+            .await
+            .with_context(|| format!("failed to connect CDP WebSocket {ws_url}"))?;
+        Ok(Self {
+            socket,
+            timeout,
+            next_id: 1,
+        })
+    }
+
+    async fn call(&mut self, method: &str, params: Value) -> Result<Value> {
+        let id = self.next_id;
+        self.next_id += 1;
+        let payload = json!({
+            "id": id,
+            "method": method,
+            "params": params,
+        });
+        self.socket
+            .send(Message::Text(payload.to_string().into()))
+            .await
+            .with_context(|| format!("failed to send CDP command {method}"))?;
+
+        let socket = &mut self.socket;
+        tokio::time::timeout(self.timeout, async {
+            while let Some(msg) = socket.next().await {
+                let msg = msg.context("CDP WebSocket read error")?;
+                if let Message::Text(txt) = msg {
+                    let v: Value = serde_json::from_str(&txt)?;
+                    if v.get("id").and_then(Value::as_u64) == Some(id) {
+                        if let Some(err) = v.get("error") {
+                            return Err(anyhow!("CDP {method} failed: {err}"));
+                        }
+                        return Ok(v.get("result").cloned().unwrap_or(Value::Null));
+                    }
+                }
+            }
+            Err(anyhow!("CDP WebSocket closed before response to {method}"))
+        })
+        .await
+        .with_context(|| format!("CDP command {method} timed out"))?
+    }
+
+    async fn node_center(&mut self, backend_dom_id: i64) -> Result<(f64, f64)> {
+        let _ = self.call("DOM.enable", json!({})).await;
+        let _ = self
+            .call(
+                "DOM.scrollIntoViewIfNeeded",
+                json!({ "backendNodeId": backend_dom_id }),
+            )
+            .await;
+        let box_res = self
+            .call(
+                "DOM.getBoxModel",
+                json!({ "backendNodeId": backend_dom_id }),
+            )
+            .await?;
+        let content = box_res
+            .pointer("/model/content")
+            .and_then(Value::as_array)
+            .ok_or_else(|| anyhow!("DOM.getBoxModel returned no content quad"))?;
+        if content.len() < 8 {
+            return Err(anyhow!("DOM.getBoxModel returned invalid quad"));
+        }
+        let xs = [0, 2, 4, 6]
+            .into_iter()
+            .filter_map(|i| content[i].as_f64())
+            .sum::<f64>()
+            / 4.0;
+        let ys = [1, 3, 5, 7]
+            .into_iter()
+            .filter_map(|i| content[i].as_f64())
+            .sum::<f64>()
+            / 4.0;
+        Ok((xs, ys))
+    }
+
+    async fn resolve_object_id(&mut self, backend_dom_id: i64) -> Result<String> {
+        let resolved = self
+            .call(
+                "DOM.resolveNode",
+                json!({ "backendNodeId": backend_dom_id }),
+            )
+            .await?;
+        resolved
+            .pointer("/object/objectId")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| anyhow!("DOM.resolveNode returned no objectId for node {backend_dom_id}"))
+    }
+
+    async fn close(mut self) {
+        let _ = self.socket.close(None).await;
+    }
+}
+
 impl CdpClient {
     pub fn new(cfg: CdpConfig) -> Self {
         let timeout = Duration::from_millis(cfg.request_timeout_ms.max(500));
@@ -53,6 +161,10 @@ impl CdpClient {
 
     pub fn is_enabled(&self) -> bool {
         self.cfg.enabled
+    }
+
+    fn cmd_timeout(&self) -> Duration {
+        Duration::from_millis(self.cfg.request_timeout_ms.max(1000))
     }
 
     /// Check if Chrome's CDP endpoint is reachable without failing.
@@ -81,7 +193,7 @@ impl CdpClient {
             .await
             .with_context(|| format!("failed to reach Chrome CDP at {url}"))?
             .error_for_status()
-            .context("Chrome CDP /json/list returned non-2xx")?
+            .context("Chrome CDP /json/list returned non-2xx (if Chrome already owns port 9222, launch a dedicated CDP profile on e.g. 9229)")?
             .json()
             .await
             .context("failed to parse Chrome CDP /json/list JSON")?;
@@ -128,8 +240,9 @@ impl CdpClient {
             .ws_url
             .as_deref()
             .ok_or_else(|| anyhow!("tab '{}' exposes no webSocketDebuggerUrl", tab.id))?;
-        self.send_command(ws, "Page.navigate", json!({ "url": url }))
-            .await?;
+        let mut session = CdpSession::connect(ws, self.cmd_timeout()).await?;
+        session.call("Page.navigate", json!({ "url": url })).await?;
+        session.close().await;
         Ok(tab)
     }
 
@@ -144,9 +257,11 @@ impl CdpClient {
             .ws_url
             .as_deref()
             .ok_or_else(|| anyhow!("tab '{}' exposes no webSocketDebuggerUrl", tab.id))?;
-        let res = self
-            .send_command(ws, "Accessibility.getFullAXTree", json!({}))
+        let mut session = CdpSession::connect(ws, self.cmd_timeout()).await?;
+        let res = session
+            .call("Accessibility.getFullAXTree", json!({}))
             .await?;
+        session.close().await;
 
         let raw_nodes = res
             .get("nodes")
@@ -215,79 +330,192 @@ impl CdpClient {
         })
     }
 
-    /// Click a browser element by its `backendDOMNodeId` using CDP box model + mouse dispatch.
+    /// Click a browser element by its `backendDOMNodeId`:
+    /// tries `DOM.scrollIntoViewIfNeeded` + `DOM.getBoxModel` + `Input.dispatchMouseEvent`,
+    /// and automatically falls back to `DOM.resolveNode` + `Runtime.callFunctionOn` JS click.
     pub async fn click_node(&self, tab_id: Option<&str>, backend_dom_id: i64) -> Result<()> {
-        let tab = self.resolve_tab(tab_id).await?;
-        let ws = tab
-            .ws_url
-            .as_deref()
-            .ok_or_else(|| anyhow!("tab '{}' exposes no webSocketDebuggerUrl", tab.id))?;
-        let (cx, cy) = self.node_center(ws, backend_dom_id).await?;
-        self.send_command(
-            ws,
-            "Input.dispatchMouseEvent",
-            json!({ "type": "mousePressed", "x": cx, "y": cy, "button": "left", "clickCount": 1 }),
-        )
-        .await?;
-        self.send_command(
-            ws,
-            "Input.dispatchMouseEvent",
-            json!({ "type": "mouseReleased", "x": cx, "y": cy, "button": "left", "clickCount": 1 }),
-        )
-        .await?;
-        Ok(())
+        self.click_node_kind(tab_id, backend_dom_id, ActionKind::Click)
+            .await
     }
 
-    /// Focus a browser element by `backendDOMNodeId` and insert text via `Input.insertText`.
-    pub async fn type_into_node(
+    pub async fn click_node_kind(
         &self,
         tab_id: Option<&str>,
         backend_dom_id: i64,
-        text: &str,
+        kind: ActionKind,
     ) -> Result<()> {
         let tab = self.resolve_tab(tab_id).await?;
         let ws = tab
             .ws_url
             .as_deref()
             .ok_or_else(|| anyhow!("tab '{}' exposes no webSocketDebuggerUrl", tab.id))?;
-        self.send_command(
-            ws,
-            "DOM.focus",
-            json!({ "backendNodeId": backend_dom_id }),
-        )
-        .await?;
-        self.send_command(ws, "Input.insertText", json!({ "text": text }))
-            .await?;
+        let mut session = CdpSession::connect(ws, self.cmd_timeout()).await?;
+
+        let box_res = session.node_center(backend_dom_id).await;
+        let click_res = match box_res {
+            Ok((cx, cy)) => {
+                let button = if kind == ActionKind::RightClick {
+                    "right"
+                } else {
+                    "left"
+                };
+                let clicks = if kind == ActionKind::DoubleClick { 2 } else { 1 };
+                let mut err = None;
+                for i in 1..=clicks {
+                    if let Err(e) = session
+                        .call(
+                            "Input.dispatchMouseEvent",
+                            json!({ "type": "mousePressed", "x": cx, "y": cy, "button": button, "clickCount": i }),
+                        )
+                        .await
+                    {
+                        err = Some(e);
+                        break;
+                    }
+                    if let Err(e) = session
+                        .call(
+                            "Input.dispatchMouseEvent",
+                            json!({ "type": "mouseReleased", "x": cx, "y": cy, "button": button, "clickCount": i }),
+                        )
+                        .await
+                    {
+                        err = Some(e);
+                        break;
+                    }
+                }
+                match err {
+                    None => Ok(()),
+                    Some(e) => Err(e),
+                }
+            }
+            Err(e) => Err(e),
+        };
+
+        if let Err(box_err) = click_res {
+            tracing::debug!(
+                "CDP box-model click failed for backendDOMNodeId={backend_dom_id} ({box_err}); falling back to JS click"
+            );
+            let object_id = session.resolve_object_id(backend_dom_id).await?;
+            let fn_decl = match kind {
+                ActionKind::DoubleClick => {
+                    "function() { this.scrollIntoView({block:'center'}); this.dispatchEvent(new MouseEvent('dblclick', {bubbles:true, cancelable:true})); }"
+                }
+                ActionKind::RightClick => {
+                    "function() { this.scrollIntoView({block:'center'}); this.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, cancelable:true})); }"
+                }
+                _ => "function() { this.scrollIntoView({block:'center'}); this.click(); }",
+            };
+            let res = session
+                .call(
+                    "Runtime.callFunctionOn",
+                    json!({
+                        "objectId": object_id,
+                        "functionDeclaration": fn_decl,
+                        "userGesture": true,
+                        "returnByValue": true
+                    }),
+                )
+                .await?;
+            if let Some(exc) = res.get("exceptionDetails") {
+                session.close().await;
+                return Err(anyhow!("JS fallback click threw: {exc}"));
+            }
+        }
+
+        session.close().await;
         Ok(())
     }
 
-    async fn node_center(&self, ws_url: &str, backend_dom_id: i64) -> Result<(f64, f64)> {
-        let box_res = self
-            .send_command(
-                ws_url,
-                "DOM.getBoxModel",
+    /// Focus a browser element by `backendDOMNodeId`.
+    pub async fn focus_node(&self, tab_id: Option<&str>, backend_dom_id: i64) -> Result<()> {
+        let tab = self.resolve_tab(tab_id).await?;
+        let ws = tab
+            .ws_url
+            .as_deref()
+            .ok_or_else(|| anyhow!("tab '{}' exposes no webSocketDebuggerUrl", tab.id))?;
+        let mut session = CdpSession::connect(ws, self.cmd_timeout()).await?;
+        let _ = session.call("DOM.enable", json!({})).await;
+        if session
+            .call(
+                "DOM.focus",
                 json!({ "backendNodeId": backend_dom_id }),
             )
-            .await?;
-        let content = box_res
-            .pointer("/model/content")
-            .and_then(Value::as_array)
-            .ok_or_else(|| anyhow!("DOM.getBoxModel returned no content quad"))?;
-        if content.len() < 8 {
-            return Err(anyhow!("DOM.getBoxModel returned invalid quad"));
+            .await
+            .is_err()
+        {
+            let object_id = session.resolve_object_id(backend_dom_id).await?;
+            session
+                .call(
+                    "Runtime.callFunctionOn",
+                    json!({
+                        "objectId": object_id,
+                        "functionDeclaration": "function() { this.scrollIntoView({block:'center'}); this.focus(); }",
+                        "userGesture": true,
+                    }),
+                )
+                .await?;
         }
-        let xs = [0, 2, 4, 6]
-            .into_iter()
-            .filter_map(|i| content[i].as_f64())
-            .sum::<f64>()
-            / 4.0;
-        let ys = [1, 3, 5, 7]
-            .into_iter()
-            .filter_map(|i| content[i].as_f64())
-            .sum::<f64>()
-            / 4.0;
-        let _ = Rect::default();
-        Ok((xs, ys))
+        session.close().await;
+        Ok(())
+    }
+
+    /// Focus a browser element by `backendDOMNodeId` and insert text (or set value cleanly).
+    pub async fn type_into_node(
+        &self,
+        tab_id: Option<&str>,
+        backend_dom_id: i64,
+        text: &str,
+        replace: bool,
+    ) -> Result<()> {
+        let tab = self.resolve_tab(tab_id).await?;
+        let ws = tab
+            .ws_url
+            .as_deref()
+            .ok_or_else(|| anyhow!("tab '{}' exposes no webSocketDebuggerUrl", tab.id))?;
+        let mut session = CdpSession::connect(ws, self.cmd_timeout()).await?;
+        let _ = session.call("DOM.enable", json!({})).await;
+        let _ = session
+            .call(
+                "DOM.scrollIntoViewIfNeeded",
+                json!({ "backendNodeId": backend_dom_id }),
+            )
+            .await;
+
+        let focused = session
+            .call(
+                "DOM.focus",
+                json!({ "backendNodeId": backend_dom_id }),
+            )
+            .await
+            .is_ok();
+
+        if focused && !replace {
+            session
+                .call("Input.insertText", json!({ "text": text }))
+                .await?;
+        } else {
+            // JS fallback for elements where DOM.focus fails or when replace=true (set_value).
+            let object_id = session.resolve_object_id(backend_dom_id).await?;
+            let fn_decl = if replace {
+                "function(val) { this.focus(); if ('value' in this) { this.value = val; } else { this.textContent = val; } this.dispatchEvent(new Event('input', {bubbles:true})); this.dispatchEvent(new Event('change', {bubbles:true})); }"
+            } else {
+                "function(val) { this.focus(); if ('value' in this) { this.value = (this.value || '') + val; } else { this.textContent = (this.textContent || '') + val; } this.dispatchEvent(new Event('input', {bubbles:true})); this.dispatchEvent(new Event('change', {bubbles:true})); }"
+            };
+            session
+                .call(
+                    "Runtime.callFunctionOn",
+                    json!({
+                        "objectId": object_id,
+                        "functionDeclaration": fn_decl,
+                        "arguments": [{ "value": text }],
+                        "userGesture": true,
+                        "returnByValue": true
+                    }),
+                )
+                .await?;
+        }
+        session.close().await;
+        Ok(())
     }
 
     async fn resolve_tab(&self, tab_id: Option<&str>) -> Result<BrowserTab> {
@@ -301,44 +529,6 @@ impl CdpClient {
                 .next()
                 .ok_or_else(|| anyhow!("no open Chrome page tabs found via CDP"))
         }
-    }
-
-    async fn send_command(&self, ws_url: &str, method: &str, params: Value) -> Result<Value> {
-        let (mut socket, _) = connect_async(ws_url)
-            .await
-            .with_context(|| format!("failed to connect CDP WebSocket {ws_url}"))?;
-        let id = 1_u64;
-        let payload = json!({
-            "id": id,
-            "method": method,
-            "params": params,
-        });
-        socket
-            .send(Message::Text(payload.to_string().into()))
-            .await
-            .context("failed to send CDP command")?;
-
-        let timeout = Duration::from_millis(self.cfg.request_timeout_ms.max(1000));
-        let result = tokio::time::timeout(timeout, async {
-            while let Some(msg) = socket.next().await {
-                let msg = msg.context("CDP WebSocket read error")?;
-                if let Message::Text(txt) = msg {
-                    let v: Value = serde_json::from_str(&txt)?;
-                    if v.get("id").and_then(Value::as_u64) == Some(id) {
-                        if let Some(err) = v.get("error") {
-                            return Err(anyhow!("CDP {method} failed: {err}"));
-                        }
-                        return Ok(v.get("result").cloned().unwrap_or(Value::Null));
-                    }
-                }
-            }
-            Err(anyhow!("CDP WebSocket closed before response to {method}"))
-        })
-        .await
-        .with_context(|| format!("CDP command {method} timed out"))??;
-
-        let _ = socket.close(None).await;
-        Ok(result)
     }
 
     fn ensure_enabled(&self) -> Result<()> {

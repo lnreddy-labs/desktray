@@ -6,7 +6,7 @@
   <title>DeskTray — 100% Local Tray-Only Windows UIA3, Raw CDP &amp; MCP Actuation Daemon</title>
   <meta name="description" content="100% local, pure-Rust tray-only Windows UI Automation (UIA3) and raw Chrome DevTools Protocol (CDP) actuation daemon with native MCP, REST, WebSocket, SSE, and HMAC Webhook APIs — the hands companion to VoxTray and FrameTray." />
   <meta property="og:title" content="DeskTray — The Hands for Local AI Agents." />
-  <meta property="og:description" content="Pure-Rust tray daemon turning Windows apps and Chrome tabs into compact @e/@w action graphs with hard safety gating, F12 kill switch, FrameTray verification, and dual-transport MCP." />
+  <meta property="og:description" content="Pure-Rust tray daemon turning Windows apps and Chrome tabs into compact @e/@w action graphs with hard safety gating, Ctrl+Shift+F12 kill switch, FrameTray verification, and dual-transport MCP." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://lnreddy-labs.github.io/desktray/" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%2310b981'/%3E%3Cstop offset='1' stop-color='%2322d3ee'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Ccircle cx='16' cy='16' r='6' fill='none' stroke='%23052e22' stroke-width='3'/%3E%3C/svg%3E" />
@@ -785,13 +785,13 @@
       <div class="container hero-grid">
         <div>
           <div class="pill-row">
-            <span class="pill"><span class="pill-dot"></span>v0.1.0 · Pure Rust</span>
+            <span class="pill"><span class="pill-dot"></span>v0.1.1 · Pure Rust</span>
             <span class="pill pill-subtle">127.0.0.1:4831</span>
             <span class="pill pill-subtle">MIT License</span>
           </div>
           <h1>Give Local AI Agents <span class="gradient-text">Safe Hands</span> on Windows.</h1>
           <p class="hero-sub">
-            DeskTray is a tiny, local-first Windows UI Automation (<code>UIA3</code>) and raw Chrome CDP actuation daemon. No Playwright, no Node bloat, no blind pixel guessing — just compact <code>@e</code> / <code>@w</code> action graphs, FrameTray visual verification, an <code>F12</code> kill switch, and native dual-transport MCP.
+            DeskTray is a tiny, local-first Windows UI Automation (<code>UIA3</code>) and raw Chrome CDP actuation daemon. No Playwright, no Node bloat, no blind pixel guessing — just compact <code>@e</code> / <code>@w</code> action graphs, FrameTray visual verification, an <code>Ctrl+Shift+F12</code> kill switch, and native dual-transport MCP.
           </p>
           <div class="cta-row">
             <a class="btn btn-primary" href="https://github.com/lnreddy-labs/desktray/releases/latest" target="_blank" rel="noopener">Download Latest Release</a>
@@ -801,7 +801,7 @@
             <span class="tray-chip"><span class="badge-dot" style="background:var(--slate)"></span>Idle</span>
             <span class="tray-chip"><span class="badge-dot" style="background:var(--cyan)"></span>Acting</span>
             <span class="tray-chip"><span class="badge-dot" style="background:var(--amber)"></span>Approval</span>
-            <span class="tray-chip"><span class="badge-dot" style="background:var(--red)"></span>Halted (F12)</span>
+            <span class="tray-chip"><span class="badge-dot" style="background:var(--red)"></span>Halted (Ctrl+Shift+F12)</span>
           </div>
         </div>
 
@@ -865,7 +865,7 @@
               <span class="port-tag">:4831</span>
             </div>
             <h3>DeskTray</h3>
-            <p>Native UIA3 <code>@e</code> ref graphs, raw Chrome CDP <code>@w</code> control, <code>SendInput</code>, hard safety modes, and <code>F12</code> kill switch.</p>
+            <p>Native UIA3 <code>@e</code> ref graphs, raw Chrome CDP <code>@w</code> control, <code>SendInput</code>, hard safety modes, and <code>Ctrl+Shift+F12</code> kill switch.</p>
             <a class="daemon-link" href="#quickstart">Get Started →</a>
           </article>
 
@@ -958,7 +958,7 @@
               <button class="mode-btn" data-mode="observe">Observe</button>
               <button class="mode-btn active" data-mode="confirm">Confirm (Default)</button>
               <button class="mode-btn" data-mode="execute">Execute</button>
-              <button class="mode-btn" data-mode="halted">Kill Switch (F12)</button>
+              <button class="mode-btn" data-mode="halted">Kill Switch (Ctrl+Shift+F12)</button>
             </div>
             <span class="mode-desc" id="modeDesc">Safe actions run immediately; risky actions pause in the approval queue.</span>
           </div>
@@ -1053,8 +1053,9 @@ cargo run -- tree</pre>
   }
 }</pre>
           <pre class="code-panel" id="code-cdp"># Launch Chrome with raw DevTools Protocol (no Playwright or Node.js)
+# If normal Chrome already owns 9222 (404 on /json/list), use e.g. 9229 & set [cdp].port = 9229
 chrome.exe ^
-  --remote-debugging-port=9222 ^
+  --remote-debugging-port=9229 ^
   --user-data-dir="%LOCALAPPDATA%\desktray\chrome-profile"
 
 # Read the active tab as a compact @w action graph

@@ -375,16 +375,30 @@ impl DeskTrayEngine {
         }
 
         // Capture pre-action fingerprints for zero-sleep verification.
-        let pre_tree_hash = if !req.skip_verify && is_desktop_action(req.action) {
-            self.backend
-                .capture_ax_tree(
-                    req.window_id.as_deref(),
-                    self.cfg.backend.max_ax_nodes,
-                    self.cfg.backend.max_ax_depth,
-                )
-                .await
-                .ok()
-                .map(|s| s.tree_hash)
+        let is_browser = is_browser_action(&req, resolved_node.as_ref());
+        let cached_tab_id = if is_browser && req.tab_id.is_none() {
+            self.inner.read().await.browser_tab_id.clone()
+        } else {
+            req.tab_id.clone()
+        };
+        let pre_tree_hash = if !req.skip_verify {
+            if is_browser {
+                self.cdp
+                    .capture_ax_tree(cached_tab_id.as_deref(), self.cfg.backend.max_ax_nodes)
+                    .await
+                    .ok()
+                    .map(|s| s.tree_hash)
+            } else {
+                self.backend
+                    .capture_ax_tree(
+                        req.window_id.as_deref(),
+                        self.cfg.backend.max_ax_nodes,
+                        self.cfg.backend.max_ax_depth,
+                    )
+                    .await
+                    .ok()
+                    .map(|s| s.tree_hash)
+            }
         } else {
             None
         };
@@ -409,7 +423,7 @@ impl DeskTrayEngine {
 
         let exec_res = tokio::select! {
             _ = cancel.cancelled() => Err(anyhow!("aborted by kill switch")),
-            r = self.perform_action(&req, resolved_node.as_ref()) => r,
+            r = self.perform_action(&req, resolved_node.as_ref(), cached_tab_id.as_deref()) => r,
         };
 
         {
@@ -450,13 +464,16 @@ impl DeskTrayEngine {
                         tokio::time::sleep(Duration::from_millis(self.cfg.backend.verify_delay_ms))
                             .await;
                     }
-                    let post_tree_hash = if is_desktop_action(req.action) {
-                        self.snapshot_desktop(req.window_id.as_deref())
+                    let post_tree_hash = if is_browser {
+                        self.snapshot_browser(cached_tab_id.as_deref())
                             .await
                             .ok()
                             .map(|s| s.tree_hash)
                     } else {
-                        None
+                        self.snapshot_desktop(req.window_id.as_deref())
+                            .await
+                            .ok()
+                            .map(|s| s.tree_hash)
                     };
                     let tree_changed = match (&pre_tree_hash, &post_tree_hash) {
                         (Some(a), Some(b)) => Some(a != b),
@@ -583,7 +600,12 @@ impl DeskTrayEngine {
         Ok(hook)
     }
 
-    async fn perform_action(&self, req: &ActionRequest, node: Option<&AxNode>) -> Result<()> {
+    async fn perform_action(
+        &self,
+        req: &ActionRequest,
+        node: Option<&AxNode>,
+        tab_id: Option<&str>,
+    ) -> Result<()> {
         match req.action {
             ActionKind::OpenApp => {
                 let app = req
@@ -631,46 +653,54 @@ impl DeskTrayEngine {
                     .url
                     .as_deref()
                     .ok_or_else(|| anyhow!("missing 'url' field"))?;
-                self.cdp.navigate(req.tab_id.as_deref(), url).await?;
+                self.cdp.navigate(tab_id, url).await?;
                 Ok(())
             }
             ActionKind::BrowserClick => {
                 let n = node.ok_or_else(|| anyhow!("browser_click requires target_ref (@wN)"))?;
-                let bid: i64 = n
-                    .backend_id
-                    .as_deref()
-                    .ok_or_else(|| anyhow!("browser node '{}' has no backendDOMNodeId", n.ref_id))?
-                    .parse()?;
-                self.cdp.click_node(req.tab_id.as_deref(), bid).await
+                let bid = parse_backend_dom_id(n)?;
+                self.cdp.click_node(tab_id, bid).await
             }
             ActionKind::BrowserType => {
                 let n = node.ok_or_else(|| anyhow!("browser_type requires target_ref (@wN)"))?;
-                let bid: i64 = n
-                    .backend_id
-                    .as_deref()
-                    .ok_or_else(|| anyhow!("browser node '{}' has no backendDOMNodeId", n.ref_id))?
-                    .parse()?;
+                let bid = parse_backend_dom_id(n)?;
                 let text = req.text.as_deref().unwrap_or_default();
-                self.cdp
-                    .type_into_node(req.tab_id.as_deref(), bid, text)
-                    .await
+                self.cdp.type_into_node(tab_id, bid, text, false).await
             }
             ActionKind::Click
             | ActionKind::DoubleClick
             | ActionKind::RightClick
             | ActionKind::Invoke
             | ActionKind::Focus => {
-                let n = node.ok_or_else(|| anyhow!("{} requires target_ref (@eN)", req.action.as_str()))?;
-                self.backend
-                    .act_on_node(req.action, n, req.text.as_deref(), req.delta_y)
-                    .await
+                let n = node.ok_or_else(|| {
+                    anyhow!("{} requires target_ref (@eN or @wN)", req.action.as_str())
+                })?;
+                if n.scope == crate::models::RefScope::Browser {
+                    let bid = parse_backend_dom_id(n)?;
+                    if req.action == ActionKind::Focus {
+                        self.cdp.focus_node(tab_id, bid).await
+                    } else {
+                        self.cdp.click_node_kind(tab_id, bid, req.action).await
+                    }
+                } else {
+                    self.backend
+                        .act_on_node(req.action, n, req.text.as_deref(), req.delta_y)
+                        .await
+                }
             }
             ActionKind::TypeText | ActionKind::SetValue => {
                 let text = req.text.as_deref().unwrap_or_default();
                 if let Some(n) = node {
-                    self.backend
-                        .act_on_node(req.action, n, Some(text), req.delta_y)
-                        .await
+                    if n.scope == crate::models::RefScope::Browser {
+                        let bid = parse_backend_dom_id(n)?;
+                        self.cdp
+                            .type_into_node(tab_id, bid, text, req.action == ActionKind::SetValue)
+                            .await
+                    } else {
+                        self.backend
+                            .act_on_node(req.action, n, Some(text), req.delta_y)
+                            .await
+                    }
                 } else {
                     self.backend.type_text(text).await
                 }
@@ -735,11 +765,26 @@ impl DeskTrayEngine {
     }
 }
 
-fn is_desktop_action(action: ActionKind) -> bool {
-    !matches!(
-        action,
+fn is_browser_action(req: &ActionRequest, node: Option<&AxNode>) -> bool {
+    matches!(
+        req.action,
         ActionKind::BrowserNavigate | ActionKind::BrowserClick | ActionKind::BrowserType
-    )
+    ) || node
+        .map(|n| n.scope == crate::models::RefScope::Browser)
+        .unwrap_or(false)
+        || req
+            .target_ref
+            .as_deref()
+            .map(|r| r.starts_with("@w"))
+            .unwrap_or(false)
+}
+
+fn parse_backend_dom_id(node: &AxNode) -> Result<i64> {
+    node.backend_id
+        .as_deref()
+        .ok_or_else(|| anyhow!("browser node '{}' has no backendDOMNodeId", node.ref_id))?
+        .parse()
+        .map_err(|e| anyhow!("invalid backendDOMNodeId on '{}': {e}", node.ref_id))
 }
 
 fn build_summary(req: &ActionRequest, node: Option<&AxNode>) -> String {

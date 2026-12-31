@@ -31,7 +31,7 @@ Background services (such as Windows Services running in Session 0) are isolated
   - Chrome/Edge via **raw CDP WebSocket** (`tokio-tungstenite`, zero Playwright/Node bloat): `Accessibility.getFullAXTree` → `@w1..@wN`.
 - **Hard Local Safety Envelope:**
   - `observe` (read-only), `confirm` *(default — gates risky labels like `send`, `delete`, `pay`, `submit`)*, `execute` (still enforces hard-blocked executables & blocked URL schemes).
-  - Global **`F12` kill switch** cancels any in-flight action immediately and halts further mutations until reset.
+  - Global **`Ctrl+Shift+F12` kill switch** cancels any in-flight action immediately and halts further mutations until reset.
 - **Verify-After-Act Loop:**
   - Captures pre/post UIA tree SHA-256 hash **and** optionally queries **FrameTray** (`:4830`) for a visual screenshot verification frame (degrades gracefully if FrameTray is offline).
 - **Dual-Transport Native MCP:**
@@ -86,6 +86,8 @@ Launch Chrome with remote debugging enabled on your chosen profile (no Playwrigh
 ```powershell
 chrome.exe --remote-debugging-port=9222 --user-data-dir="%LOCALAPPDATA%\desktray\chrome-profile"
 ```
+
+> **Port `9222` tip:** If your already-running Chrome owns `127.0.0.1:9222` (returning `404` on `/json/list`), launch a dedicated CDP Chrome profile on a separate port (e.g. `9229`) and set `port = 9229` under `[cdp]` in `config.toml` (or set `DESKTRAY_CDP_PORT=9229`).
 
 Then call `desktray_browser_tabs` and `desktray_browser_snapshot` over MCP or `GET http://127.0.0.1:4831/api/v1/browser/tree`.
 

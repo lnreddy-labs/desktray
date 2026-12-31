@@ -12,8 +12,8 @@ port = 4831
 # "auto" picks native Windows UIA3 on Windows and mock backend elsewhere.
 # Options: "auto", "windows", "mock"
 kind = "auto"
-# Global kill-switch hotkey on Windows (e.g. "F12")
-kill_switch_hotkey = "F12"
+# Global kill-switch hotkey on Windows (bare F12 is reserved by Windows for the debugger)
+kill_switch_hotkey = "Ctrl+Shift+F12"
 # Maximum number of accessibility nodes returned per snapshot
 max_ax_nodes = 200
 # Maximum tree traversal depth
@@ -63,7 +63,9 @@ allow_raw_input = true
 
 [cdp]
 enabled = true
-# Chrome DevTools Protocol remote debugging endpoint
+# Chrome DevTools Protocol remote debugging endpoint.
+# Note: if your regular Chrome already owns 127.0.0.1:9222 (returning 404 on /json/list),
+# launch a dedicated CDP profile on a separate port (e.g. 9229) and set port = 9229 here.
 host = "127.0.0.1"
 port = 9222
 # Optional path to chrome.exe (auto-detected on Windows if omitted)
