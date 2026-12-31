@@ -341,7 +341,7 @@ impl DeskTrayEngine {
                 }
                 self.set_activity(DaemonActivity::WaitingApproval).await;
                 self.events.publish(DaemonEvent::ApprovalRequested {
-                    approval: approval.clone(),
+                    approval: Box::new(approval.clone()),
                 });
                 return self
                     .finalize_result(

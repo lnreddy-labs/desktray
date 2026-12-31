@@ -1,9 +1,15 @@
 # DeskTray
 
+[![Website & Downloads](https://img.shields.io/badge/Website-lnreddy--labs.github.io%2Fdesktray-10b981?style=flat-square)](https://lnreddy-labs.github.io/desktray/)
+[![Latest Release](https://img.shields.io/github/v/release/lnreddy-labs/desktray?style=flat-square&label=Release)](https://github.com/lnreddy-labs/desktray/releases/latest)
+[![CI & Release](https://img.shields.io/github/actions/workflow/status/lnreddy-labs/desktray/release.yml?branch=main&style=flat-square&label=CI)](https://github.com/lnreddy-labs/desktray/actions/workflows/release.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-22d3ee?style=flat-square)](LICENSE)
+
 **100% local, tray-only Windows UI Automation (`UIA3`) & raw Chrome DevTools Protocol (`CDP`) actuation daemon in pure Rust with native MCP, REST, WebSocket, SSE, and HMAC Webhook APIs — the hands companion to [VoxTray](https://github.com/lnreddy-labs/voxtray) and [FrameTray](https://github.com/lnreddy-labs/frametray).**
 
-- **Website & Docs:** https://lnreddy-labs.github.io/desktray/
-- **Repository:** https://github.com/lnreddy-labs/desktray
+- **Website & Downloads:** https://lnreddy-labs.github.io/desktray/
+- **Releases & Checksums (`SHA256SUMS.txt`):** https://github.com/lnreddy-labs/desktray/releases/latest
+- **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 
 | Daemon | Default Address | Role |
 | :--- | :--- | :--- |
@@ -82,6 +88,22 @@ chrome.exe --remote-debugging-port=9222 --user-data-dir="%LOCALAPPDATA%\desktray
 ```
 
 Then call `desktray_browser_tabs` and `desktray_browser_snapshot` over MCP or `GET http://127.0.0.1:4831/api/v1/browser/tree`.
+
+## Prebuilt Releases & Versioning
+
+Prebuilt binaries for **`win-x64`**, **`linux-x64`**, **`osx-arm64`**, and **`osx-x64`** (with `SHA256SUMS.txt`) are published automatically on every `v*` tag via [.github/workflows/release.yml](.github/workflows/release.yml):
+
+1. Bump `version` in `Cargo.toml` and run `cargo check` so `Cargo.lock` updates.
+2. Move entries from `[Unreleased]` to `[X.Y.Z] - YYYY-MM-DD` in [CHANGELOG.md](CHANGELOG.md).
+3. Commit, tag, and push:
+
+```bash
+git commit -am "chore(release): vX.Y.Z"
+git tag -a vX.Y.Z -m "DeskTray vX.Y.Z"
+git push origin main vX.Y.Z
+```
+
+CI verifies the tag matches `Cargo.toml`, runs tests + `clippy`, builds all 4 release archives with `--locked --features tray`, generates `SHA256SUMS.txt`, and publishes the GitHub Release using the matching `CHANGELOG.md` section.
 
 ## License
 

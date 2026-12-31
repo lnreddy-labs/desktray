@@ -495,7 +495,7 @@ pub enum DaemonEvent {
         at: DateTime<Utc>,
     },
     ApprovalRequested {
-        approval: ApprovalRecord,
+        approval: Box<ApprovalRecord>,
     },
     ApprovalDecided {
         id: String,
