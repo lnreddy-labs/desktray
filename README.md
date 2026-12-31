@@ -65,11 +65,11 @@ cargo run -- act open_app --app notepad --dry-run
   "mcpServers": {
     "voxtray": {
       "command": "voxtray",
-      "args": ["mcp", "--bridge"]
+      "args": ["mcp"]
     },
     "frametray": {
       "command": "frametray",
-      "args": ["mcp", "--bridge"]
+      "args": ["mcp"]
     },
     "desktray": {
       "command": "desktray",
