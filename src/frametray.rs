@@ -53,20 +53,16 @@ impl FrameTrayClient {
             .unwrap_or(false)
     }
 
-    /// Ask FrameTray for a quick screenshot snapshot of the primary screen for visual verification.
+    /// Ask FrameTray for a quick screenshot snapshot for visual verification (`POST /api/v1/capture`).
     /// Returns `None` if FrameTray is disabled or unreachable.
-    pub async fn capture_verification_frame(&self, label: &str) -> Option<CaptureSummary> {
+    pub async fn capture_verification_frame(&self, _label: &str) -> Option<CaptureSummary> {
         if !self.verify_enabled() {
             return None;
         }
-        let url = format!(
-            "{}/api/v1/capture/screenshot",
-            self.cfg.base_url.trim_end_matches('/')
-        );
+        let url = format!("{}/api/v1/capture", self.cfg.base_url.trim_end_matches('/'));
         let mut req = self.http.post(url).json(&json!({
-            "source": "desktray",
-            "label": label,
-            "dedup": true,
+            "save_to_session": false,
+            "include_base64": false,
         }));
         if let Some(ref key) = self.cfg.api_key {
             req = req.bearer_auth(key);
@@ -77,17 +73,11 @@ impl FrameTrayClient {
         }
         let body: Value = resp.json().await.ok()?;
         let frame_id = body
-            .get("id")
-            .or_else(|| body.get("frame_id"))
-            .or_else(|| body.pointer("/frame/id"))
+            .get("file_path")
+            .or_else(|| body.get("session_id"))
             .and_then(Value::as_str)
             .map(str::to_string);
-        let dhash = body
-            .get("dhash")
-            .or_else(|| body.get("hash"))
-            .or_else(|| body.pointer("/frame/dhash"))
-            .and_then(Value::as_str)
-            .map(str::to_string);
+        let dhash = body.get("dhash").and_then(Value::as_str).map(str::to_string);
         Some(CaptureSummary { frame_id, dhash })
     }
 }

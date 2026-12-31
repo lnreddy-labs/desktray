@@ -2,6 +2,9 @@
 
 **100% local, tray-only Windows UI Automation (`UIA3`) & raw Chrome DevTools Protocol (`CDP`) actuation daemon in pure Rust with native MCP, REST, WebSocket, SSE, and HMAC Webhook APIs — the hands companion to [VoxTray](https://github.com/lnreddy-labs/voxtray) and [FrameTray](https://github.com/lnreddy-labs/frametray).**
 
+- **Website & Docs:** https://lnreddy-labs.github.io/desktray/
+- **Repository:** https://github.com/lnreddy-labs/desktray
+
 | Daemon | Default Address | Role |
 | :--- | :--- | :--- |
 | **VoxTray** | `http://127.0.0.1:4829` | **Ears** — local dual-channel audio & TinyASR transcripts |
