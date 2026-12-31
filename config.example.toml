@@ -1,0 +1,85 @@
+# DeskTray Configuration
+# Copy to ~/.config/desktray/config.toml (Linux/macOS) or %APPDATA%\lnreddy-labs\desktray\config.toml (Windows)
+# Or pass --config path/to/config.toml
+
+[server]
+host = "127.0.0.1"
+port = 4831
+# Optional bearer token required on REST / WS / SSE / MCP requests when set
+# auth_token = "change-me"
+
+[backend]
+# "auto" picks native Windows UIA3 on Windows and mock backend elsewhere.
+# Options: "auto", "windows", "mock"
+kind = "auto"
+# Global kill-switch hotkey on Windows (e.g. "F12")
+kill_switch_hotkey = "F12"
+# Maximum number of accessibility nodes returned per snapshot
+max_ax_nodes = 200
+# Maximum tree traversal depth
+max_ax_depth = 12
+# Delay after an action before taking a verification snapshot (ms)
+verify_delay_ms = 120
+
+[policy]
+# Safety mode:
+#   "observe" - read-only (windows, AX trees, browser tabs). All mutating actions blocked.
+#   "confirm" - safe actions run immediately; risky/destructive actions pause for approval (default).
+#   "execute" - allowlisted actions execute without prompting (hard-blocked apps/patterns still denied).
+mode = "confirm"
+# Pending approval TTL in seconds
+approval_ttl_secs = 120
+# Executable/app names allowed to be launched via open_app (empty = allow any non-blocked app)
+allowed_apps = [
+  "chrome",
+  "msedge",
+  "notepad",
+  "calc",
+  "explorer",
+  "outlook",
+  "olk",
+  "code",
+  "wt",
+  "WindowsTerminal",
+]
+# Executable/app names that can never be launched
+blocked_apps = ["regedit", "diskpart", "format", "bcdedit"]
+# Case-insensitive button/label substrings that always require confirmation in "confirm" mode
+risky_labels = [
+  "send",
+  "delete",
+  "remove",
+  "pay",
+  "purchase",
+  "buy",
+  "submit",
+  "transfer",
+  "confirm",
+  "uninstall",
+  "reset",
+]
+# Allow raw coordinate clicks / raw key combos (off by default in observe mode)
+allow_raw_input = true
+
+[cdp]
+enabled = true
+# Chrome DevTools Protocol remote debugging endpoint
+host = "127.0.0.1"
+port = 9222
+# Optional path to chrome.exe (auto-detected on Windows if omitted)
+# chrome_path = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
+# Optional dedicated user-data-dir for CDP browser launches
+# user_data_dir = "./data/chrome-cdp-profile"
+request_timeout_ms = 5000
+
+[frametray]
+# Optional visual companion (FrameTray on 127.0.0.1:4830) for pre/post action screenshot verification
+enabled = true
+base_url = "http://127.0.0.1:4830"
+# api_key = "optional-frametray-bearer-token"
+verify_after_action = true
+
+[storage]
+# Custom SQLite path (defaults to OS data dir/desktray.db)
+# db_path = "./data/desktray.db"
+audit_retention_days = 30

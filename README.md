@@ -1,0 +1,85 @@
+# DeskTray
+
+**100% local, tray-only Windows UI Automation (`UIA3`) & raw Chrome DevTools Protocol (`CDP`) actuation daemon in pure Rust with native MCP, REST, WebSocket, SSE, and HMAC Webhook APIs — the hands companion to [VoxTray](https://github.com/lnreddy-labs/voxtray) and [FrameTray](https://github.com/lnreddy-labs/frametray).**
+
+| Daemon | Default Address | Role |
+| :--- | :--- | :--- |
+| **VoxTray** | `http://127.0.0.1:4829` | **Ears** — local dual-channel audio & TinyASR transcripts |
+| **FrameTray** | `http://127.0.0.1:4830` | **Eyes** — DXGI/screen capture, dHash dedup, contact sheets & FFmpeg DVR |
+| **DeskTray** | `http://127.0.0.1:4831` | **Hands** — UIA3 `@e` ref-graph, raw Chrome CDP `@w` ref-graph, `SendInput`, kill switch |
+| **Jarvis (`jarvisd`)** | `http://127.0.0.1:4789` | **Brain** — missions, autonomy tiers, realtime voice, Telegram/Teams approval relays |
+
+---
+
+## Why DeskTray Exists
+
+When `jarvisd` runs as a 24/7 Windows Service (Session 0), Windows isolates it from your interactive desktop — it cannot read UIA trees, capture windows, or send clicks. DeskTray runs in your **user session** as a tiny headless tray daemon and exposes safe, structured MCP tools back to `jarvisd` (or any MCP client).
+
+### New-Age Design Highlights
+
+- **Ref-indexed Accessibility Graphs (Zero Raw HTML / Minimal Screenshots):**
+  - Native Windows apps via `IUIAutomation` (UIA3): `@e1 Button("New Mail")`, `@e2 Edit("To")`, `@e5 Button("Send")`.
+  - Chrome/Edge via **raw CDP WebSocket** (`tokio-tungstenite`, zero Playwright/Node bloat): `Accessibility.getFullAXTree` → `@w1..@wN`.
+- **Hard Local Safety Envelope:**
+  - `observe` (read-only), `confirm` *(default — gates risky labels like `send`, `delete`, `pay`, `submit`)*, `execute` (still enforces hard-blocked executables & blocked URL schemes).
+  - Global **`F12` kill switch** cancels any in-flight action immediately and halts further mutations until reset.
+- **Verify-After-Act Loop:**
+  - Captures pre/post UIA tree SHA-256 hash **and** optionally queries **FrameTray** (`:4830`) for a visual screenshot verification frame (degrades gracefully if FrameTray is offline).
+- **Dual-Transport Native MCP:**
+  - Streamable HTTP: `POST/GET/DELETE http://127.0.0.1:4831/mcp`
+  - Stdio standalone: `desktray mcp`
+  - Stdio bridge to running daemon: `desktray mcp --bridge`
+- **SQLite WAL + FTS5 Audit Journal:**
+  - Every attempted, denied, approved, aborted, and executed action is indexed for instant full-text search.
+
+---
+
+## Build & Run
+
+```powershell
+# Headless daemon (no system tray)
+cargo run --release -- run --headless
+
+# With native system tray badges (Idle=Slate, Acting=Cyan, Approval=Amber, Halted=Crimson)
+cargo run --release --features tray -- run
+
+# Quick CLI inspection (uses mock backend on Linux/macOS, native UIA3 on Windows)
+cargo run -- windows
+cargo run -- tree
+cargo run -- act open_app --app notepad --dry-run
+```
+
+## Connect to Jarvis (`data/mcp.json`)
+
+```json
+{
+  "mcpServers": {
+    "voxtray": {
+      "command": "voxtray",
+      "args": ["mcp", "--bridge"]
+    },
+    "frametray": {
+      "command": "frametray",
+      "args": ["mcp", "--bridge"]
+    },
+    "desktray": {
+      "command": "desktray",
+      "args": ["mcp", "--bridge"]
+    }
+  }
+}
+```
+
+## Chrome Raw CDP Setup
+
+Launch Chrome with remote debugging enabled on your chosen profile (no Playwright or Node required):
+
+```powershell
+chrome.exe --remote-debugging-port=9222 --user-data-dir="%LOCALAPPDATA%\desktray\chrome-profile"
+```
+
+Then call `desktray_browser_tabs` and `desktray_browser_snapshot` over MCP or `GET http://127.0.0.1:4831/api/v1/browser/tree`.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
