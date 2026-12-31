@@ -44,7 +44,7 @@ pub fn run_tray_loop(engine: DeskTrayEngine, rt: Handle) -> Result<()> {
     menu.append(&PredefinedMenuItem::separator())?;
     menu.append(&quit_item)?;
 
-    let mut tray = TrayIconBuilder::new()
+    let tray = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
         .with_tooltip("DeskTray — Local Desktop & CDP Actuation Daemon")
         .with_icon(build_badge_icon(DaemonActivity::Idle)?)

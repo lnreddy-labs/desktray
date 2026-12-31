@@ -110,8 +110,9 @@ impl DesktopBackend for WindowsBackend {
     }
 
     async fn focus_window(&self, window_id: &str) -> Result<()> {
-        let hwnd = parse_hwnd(window_id)?;
+        let raw = parse_hwnd_raw(window_id)?;
         tokio::task::spawn_blocking(move || unsafe {
+            let hwnd = HWND(raw as *mut core::ffi::c_void);
             let _ = ShowWindow(hwnd, SW_RESTORE);
             let _ = SetForegroundWindow(hwnd);
             let _ = SetFocus(hwnd);
@@ -122,8 +123,9 @@ impl DesktopBackend for WindowsBackend {
     }
 
     async fn close_window(&self, window_id: &str) -> Result<()> {
-        let hwnd = parse_hwnd(window_id)?;
+        let raw = parse_hwnd_raw(window_id)?;
         tokio::task::spawn_blocking(move || unsafe {
+            let hwnd = HWND(raw as *mut core::ffi::c_void);
             PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0))
                 .context("PostMessageW(WM_CLOSE) failed")?;
             Ok(())
@@ -213,12 +215,14 @@ fn to_wide(s: &str) -> Vec<u16> {
     OsStr::new(s).encode_wide().chain(Some(0)).collect()
 }
 
-fn parse_hwnd(id: &str) -> Result<HWND> {
-    let raw: isize = id
-        .trim()
+fn parse_hwnd_raw(id: &str) -> Result<isize> {
+    id.trim()
         .parse()
-        .with_context(|| format!("invalid window handle id '{id}'"))?;
-    Ok(HWND(raw as *mut core::ffi::c_void))
+        .with_context(|| format!("invalid window handle id '{id}'"))
+}
+
+fn parse_hwnd(id: &str) -> Result<HWND> {
+    Ok(HWND(parse_hwnd_raw(id)? as *mut core::ffi::c_void))
 }
 
 struct EnumCtx {
