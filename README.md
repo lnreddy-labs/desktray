@@ -24,22 +24,34 @@
 
 Background services (such as Windows Services running in Session 0) are isolated from your interactive desktop — they cannot read UIA trees, capture windows, or send clicks. DeskTray runs in your **user session** as a tiny headless tray daemon and exposes safe, structured MCP tools to any local or remote MCP client.
 
-### New-Age Design Highlights
+### High-Performance Execution Runtime Highlights
 
-- **Ref-indexed Accessibility Graphs (Zero Raw HTML / Minimal Screenshots):**
-  - Native Windows apps via `IUIAutomation` (UIA3): `@e1 Button("New Mail")`, `@e2 Edit("To")`, `@e5 Button("Send")`.
-  - Chrome/Edge via **raw CDP WebSocket** (`tokio-tungstenite`, zero Playwright/Node bloat): `Accessibility.getFullAXTree` → `@w1..@wN`.
+- **Intelligent Multi-Action Execution Engine (`desktray_execute_plan`):**
+  - Execute complex multi-step desktop & browser workflows locally in **one MCP invocation** with DAG `depends_on`, conditionals, `{{var}}` interpolation, local pre/postconditions, safe idempotent retries, timeouts, and per-execution cancellation — **zero intermediate LLM calls**.
+- **High-Performance Cached Windows UIA3 & Persistent Refs:**
+  - Dedicated persistent MTA COM worker thread with `IUIAutomationCacheRequest` batched property & control-pattern caching (`Name`, `AutomationId`, `ControlType`, `ClassName`, `BoundingRectangle`, `IsEnabled`, `IsOffscreen`, `RuntimeId`, and supported patterns).
+  - Semantic pattern-first actuation (`InvokePattern`, `ValuePattern`, `TextPattern`, `TogglePattern`, `ExpandCollapsePattern`, `SelectionItemPattern`, `ScrollPattern`, `WindowPattern`) with out-of-process `SetWinEventHook` cache invalidation and automatic stale-ref reacquisition.
+- **Adaptive 3-Tier Execution Strategy:**
+  - **Tier 1 (Native/Semantic):** UIA3 control patterns, Win32 APIs, and **pooled raw Chrome CDP** WebSocket sessions (zero Playwright/Node bloat).
+  - **Tier 2 (Direct Input):** Focus-aware `SendInput` keyboard shortcuts, cached element bounds, and automatic CDP-to-UIA/keyboard fallback when CDP is unavailable.
+  - **Tier 3 (Visual Fallback):** Triggered only when controls expose no UIA patterns/bounds or lower tiers fail, surfacing structured diagnostics so the upstream orchestrator can query FrameTray independently.
+- **Local Verification & Zero Unnecessary Screenshots:**
+  - Verifies 14 local postcondition types (`window_exists`, `document_contains`, `browser_url_contains`, `browser_tab_count`, `file_exists`, `element_state`, etc.) without LLM calls.
+  - Explicit `VisualPolicy` (`never`, `on_failure` *(default)*, `checkpoints`, `every_action`) eliminates redundant per-action screenshots while maintaining strict daemon separation from **FrameTray**.
 - **Hard Local Safety Envelope:**
-  - `observe` (read-only), `confirm` *(default — gates risky labels like `send`, `delete`, `pay`, `submit`)*, `execute` (still enforces hard-blocked executables & blocked URL schemes).
-  - Global **`Ctrl+Shift+F12` kill switch** cancels any in-flight action immediately and halts further mutations until reset.
-- **Verify-After-Act Loop:**
-  - Captures pre/post UIA tree SHA-256 hash **and** optionally queries **FrameTray** (`:4830`) for a visual screenshot verification frame (degrades gracefully if FrameTray is offline).
-- **Dual-Transport Native MCP:**
-  - Streamable HTTP: `POST/GET/DELETE http://127.0.0.1:4831/mcp`
-  - Stdio standalone: `desktray mcp`
-  - Stdio bridge to running daemon: `desktray mcp --bridge`
+  - `observe` (read-only — permits `read_content` & `verify`, blocks mutations), `confirm` *(default — pre-validates entire multi-step plans before Step 1 so batches can never bypass approval)*, `execute` (still enforces hard-blocked executables & blocked URL schemes).
+  - Foreground-drift guard & global **`Ctrl+Shift+F12` kill switch** immediately cancel active plans/actions and halt further mutations until reset.
+- **Dual-Transport Native MCP (22 Tools, 5 Resources, 3 Prompts):**
+  - Streamable HTTP (`POST/GET/DELETE http://127.0.0.1:4831/mcp`), stdio standalone (`desktray mcp`), and stdio bridge (`desktray mcp --bridge`).
 - **SQLite WAL + FTS5 Audit Journal:**
-  - Every attempted, denied, approved, aborted, and executed action is indexed for instant full-text search.
+  - Every attempted, denied, approved, aborted, and executed action or plan is indexed for instant full-text search.
+
+### Documentation
+
+- [Architecture Audit (`docs/ARCHITECTURE_AUDIT.md`)](docs/ARCHITECTURE_AUDIT.md)
+- [Runtime Architecture (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md)
+- [MCP Tools, Plan Examples & Troubleshooting (`docs/MCP_GUIDE.md`)](docs/MCP_GUIDE.md)
+- [14-Scenario Performance Benchmarks (`docs/BENCHMARKS.md`)](docs/BENCHMARKS.md)
 
 ---
 

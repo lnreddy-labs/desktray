@@ -18,18 +18,40 @@ kill_switch_hotkey = "Ctrl+Shift+F12"
 max_ax_nodes = 200
 # Maximum tree traversal depth
 max_ax_depth = 12
-# Delay after an action before taking a verification snapshot (ms)
+# Delay after a single legacy action before taking a verification snapshot (ms)
 verify_delay_ms = 120
+# Persistent @e/@w reference TTL within a session before smart reacquisition (seconds)
+ref_ttl_secs = 60
+# Short-TTL snapshot cache window before refreshing UIA3 (ms; automatically invalidated on UI events)
+snapshot_cache_ttl_ms = 1500
+# Enable out-of-process WinEvent/UIA cache invalidation listener on Windows
+enable_uia_events = true
+
+[execution]
+# Default maximum runtime for a multi-action execution plan (ms)
+default_plan_timeout_ms = 60000
+# Default maximum runtime per step inside a plan (ms)
+default_step_timeout_ms = 10000
+# Maximum steps permitted in a single execution plan
+max_plan_steps = 100
+# Default retry attempts for idempotent/safe actions on transient failures
+default_retry_attempts = 2
+# Backoff delay between safe retry attempts (ms)
+retry_delay_ms = 120
+# Verify foreground window matches target app before dispatching raw keyboard/mouse input
+guard_foreground = true
+# Number of recent plan execution diagnostic traces kept in memory
+max_stored_executions = 200
 
 [policy]
 # Safety mode:
-#   "observe" - read-only (windows, AX trees, browser tabs). All mutating actions blocked.
+#   "observe" - read-only (windows, AX trees, read_content, verify). All mutating actions blocked.
 #   "confirm" - safe actions run immediately; risky/destructive actions pause for approval (default).
 #   "execute" - allowlisted actions execute without prompting (hard-blocked apps/patterns still denied).
 mode = "confirm"
 # Pending approval TTL in seconds
 approval_ttl_secs = 120
-# Executable/app names allowed to be launched via open_app (empty = allow any non-blocked app)
+# Executable/app names allowed to be launched via open_app / ensure_app_open (empty = allow any non-blocked app)
 allowed_apps = [
   "chrome",
   "msedge",
@@ -58,7 +80,7 @@ risky_labels = [
   "uninstall",
   "reset",
 ]
-# Allow raw coordinate clicks / raw key combos (off by default in observe mode)
+# Allow raw coordinate clicks / raw key combos (always blocked in observe mode)
 allow_raw_input = true
 
 [cdp]
@@ -73,13 +95,25 @@ port = 9222
 # Optional dedicated user-data-dir for CDP browser launches
 # user_data_dir = "./data/chrome-cdp-profile"
 request_timeout_ms = 5000
+# Idle TTL for pooled per-tab CDP WebSocket sessions (seconds)
+pool_idle_timeout_secs = 60
+# Short-TTL cache for /json/list tab enumeration (ms)
+tab_cache_ttl_ms = 1000
 
 [frametray]
-# Optional visual companion (FrameTray on 127.0.0.1:4830) for pre/post action screenshot verification
+# Optional independent visual companion (FrameTray on 127.0.0.1:4830).
+# DeskTray operates at 100% capability when FrameTray is disabled or unreachable.
 enabled = true
 base_url = "http://127.0.0.1:4830"
 # api_key = "optional-frametray-bearer-token"
-verify_after_action = true
+# Visual inspection policy:
+#   "never"        - never request visual captures automatically
+#   "on_failure"   - capture diagnostic frame only on failures (default; zero unnecessary screenshots)
+#   "checkpoints"  - capture at explicit plan visual_checkpoint steps + failures
+#   "every_action" - legacy mode: pre/post capture around every single action
+visual_policy = "on_failure"
+# Legacy flag (set true only if you explicitly want every_action captures on single desktray_act calls)
+verify_after_action = false
 
 [storage]
 # Custom SQLite path (defaults to OS data dir/desktray.db)

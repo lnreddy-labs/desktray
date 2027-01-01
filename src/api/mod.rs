@@ -20,7 +20,11 @@ use tower_http::cors::{Any, CorsLayer};
 
 use crate::engine::DeskTrayEngine;
 use crate::mcp::{self, McpState};
-use crate::models::{ActionRequest, DaemonEvent, SafetyMode};
+use crate::models::{
+    ActionRequest, DaemonEvent, ElementSelector, RefScope, SafetyMode, SnapshotMode,
+};
+use crate::plan::ExecutionPlan;
+use crate::verify::Postcondition;
 
 #[derive(Clone)]
 pub struct ApiState {
@@ -48,6 +52,15 @@ pub fn build_router(engine: DeskTrayEngine) -> Router {
         .route("/windows", get(list_windows))
         .route("/tree", get(desktop_tree))
         .route("/act", post(act))
+        .route("/plans/execute", post(execute_plan))
+        .route("/executions", get(list_diagnostics))
+        .route("/executions/{id}", get(get_execution_diagnostics))
+        .route("/executions/{id}/cancel", post(cancel_execution))
+        .route("/inspect", post(inspect_target))
+        .route("/query", post(query_ui))
+        .route("/read", post(read_content))
+        .route("/verify", post(verify_checks))
+        .route("/context/refresh", post(refresh_context))
         .route("/browser/tabs", get(list_tabs).post(open_tab))
         .route("/browser/tree", get(browser_tree))
         .route("/approvals", get(list_approvals))
@@ -254,6 +267,177 @@ async fn browser_tree(State(s): State<ApiState>, Query(q): Query<TreeQuery>) -> 
 async fn act(State(s): State<ApiState>, Json(req): Json<ActionRequest>) -> Json<Value> {
     let res = s.engine.execute(req).await;
     Json(serde_json::to_value(res).unwrap_or(Value::Null))
+}
+
+async fn execute_plan(State(s): State<ApiState>, Json(plan): Json<ExecutionPlan>) -> Json<Value> {
+    let report = s.engine.execute_plan(plan).await;
+    Json(serde_json::to_value(report).unwrap_or(Value::Null))
+}
+
+#[derive(Deserialize, Default)]
+struct DiagQuery {
+    limit: Option<usize>,
+}
+
+async fn list_diagnostics(State(s): State<ApiState>, Query(q): Query<DiagQuery>) -> Json<Value> {
+    Json(s.engine.get_diagnostics(None, q.limit.unwrap_or(20)).await)
+}
+
+async fn get_execution_diagnostics(
+    State(s): State<ApiState>,
+    Path(id): Path<String>,
+) -> Json<Value> {
+    Json(s.engine.get_diagnostics(Some(&id), 1).await)
+}
+
+#[derive(Deserialize, Default)]
+struct CancelBody {
+    reason: Option<String>,
+}
+
+async fn cancel_execution(
+    State(s): State<ApiState>,
+    Path(id): Path<String>,
+    body: Option<Json<CancelBody>>,
+) -> Json<Value> {
+    let reason = body.and_then(|b| b.0.reason);
+    Json(
+        s.engine
+            .cancel_execution(Some(&id), reason.as_deref())
+            .await,
+    )
+}
+
+#[derive(Deserialize, Default)]
+struct InspectBody {
+    window_id: Option<String>,
+    app: Option<String>,
+    session_id: Option<String>,
+    #[serde(default)]
+    include_snapshot: bool,
+    #[serde(default)]
+    mode: SnapshotMode,
+}
+
+async fn inspect_target(State(s): State<ApiState>, Json(body): Json<InspectBody>) -> Response {
+    match s
+        .engine
+        .inspect_target(
+            body.window_id.as_deref(),
+            body.app.as_deref(),
+            body.session_id.as_deref(),
+            body.include_snapshot,
+            body.mode,
+        )
+        .await
+    {
+        Ok(val) => Json(val).into_response(),
+        Err(e) => err_resp(StatusCode::BAD_GATEWAY, e),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct QueryUiBody {
+    #[serde(flatten)]
+    selector: ElementSelector,
+    scope: Option<RefScope>,
+    window_id: Option<String>,
+    tab_id: Option<String>,
+    session_id: Option<String>,
+    #[serde(default)]
+    focused_only: bool,
+    #[serde(default)]
+    force_refresh: bool,
+}
+
+async fn query_ui(State(s): State<ApiState>, Json(body): Json<QueryUiBody>) -> Response {
+    match s
+        .engine
+        .query_ui(
+            body.selector,
+            body.scope,
+            body.window_id.as_deref(),
+            body.tab_id.as_deref(),
+            body.session_id.as_deref(),
+            body.focused_only,
+            body.force_refresh,
+        )
+        .await
+    {
+        Ok(val) => Json(val).into_response(),
+        Err(e) => err_resp(StatusCode::BAD_GATEWAY, e),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct ReadContentBody {
+    target_ref: Option<String>,
+    selector: Option<ElementSelector>,
+    window_id: Option<String>,
+    tab_id: Option<String>,
+    session_id: Option<String>,
+}
+
+async fn read_content(State(s): State<ApiState>, Json(body): Json<ReadContentBody>) -> Response {
+    match s
+        .engine
+        .read_content(
+            body.target_ref.as_deref(),
+            body.selector.as_ref(),
+            body.window_id.as_deref(),
+            body.tab_id.as_deref(),
+            body.session_id.as_deref(),
+        )
+        .await
+    {
+        Ok(val) => Json(val).into_response(),
+        Err(e) => err_resp(StatusCode::BAD_GATEWAY, e),
+    }
+}
+
+#[derive(Deserialize)]
+struct VerifyBody {
+    checks: Vec<Postcondition>,
+    #[serde(default)]
+    window_id: Option<String>,
+    #[serde(default)]
+    tab_id: Option<String>,
+}
+
+async fn verify_checks(State(s): State<ApiState>, Json(body): Json<VerifyBody>) -> Json<Value> {
+    let report = s
+        .engine
+        .verify_postconditions(
+            body.checks,
+            body.window_id.as_deref(),
+            body.tab_id.as_deref(),
+        )
+        .await;
+    Json(serde_json::to_value(report).unwrap_or(Value::Null))
+}
+
+#[derive(Deserialize, Default)]
+struct RefreshContextBody {
+    session_id: Option<String>,
+    window_id: Option<String>,
+    #[serde(default)]
+    include_browser: bool,
+}
+
+async fn refresh_context(
+    State(s): State<ApiState>,
+    body: Option<Json<RefreshContextBody>>,
+) -> Json<Value> {
+    let b = body.map(|j| j.0).unwrap_or_default();
+    Json(
+        s.engine
+            .refresh_context(
+                b.session_id.as_deref(),
+                b.window_id.as_deref(),
+                b.include_browser,
+            )
+            .await,
+    )
 }
 
 async fn list_tabs(State(s): State<ApiState>) -> Response {

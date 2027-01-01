@@ -1,5 +1,5 @@
 use crate::config::PolicyConfig;
-use crate::models::{ActionKind, ActionRequest, SafetyMode};
+use crate::models::{ActionKind, ActionRequest, ActionRiskLevel, SafetyMode};
 
 /// Decision returned by DeskTray's hard local safety policy before any actuation executes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,10 +36,77 @@ impl PolicyEngine {
         &self.cfg
     }
 
+    /// Classify the intrinsic risk level of an action for diagnostics and batch pre-validation.
+    pub fn classify_risk(&self, req: &ActionRequest, target_label: Option<&str>) -> ActionRiskLevel {
+        if !req.action.is_mutating() {
+            return ActionRiskLevel::ReadOnly;
+        }
+        if matches!(req.action, ActionKind::OpenApp | ActionKind::EnsureAppOpen) {
+            if let Some(app) = req.app.as_deref() {
+                let norm = normalize_app_name(app);
+                if self
+                    .cfg
+                    .blocked_apps
+                    .iter()
+                    .any(|b| normalize_app_name(b) == norm)
+                {
+                    return ActionRiskLevel::Blocked;
+                }
+            }
+        }
+        if matches!(
+            req.action,
+            ActionKind::OpenUrl | ActionKind::BrowserNavigate | ActionKind::BrowserNewTab
+        ) {
+            if let Some(url) = req.url.as_deref() {
+                let lower = url.trim().to_ascii_lowercase();
+                if lower.starts_with("javascript:")
+                    || lower.starts_with("file:")
+                    || lower.starts_with("vbscript:")
+                {
+                    return ActionRiskLevel::Blocked;
+                }
+            }
+        }
+        if matches!(
+            req.action,
+            ActionKind::CloseWindow | ActionKind::BrowserCloseOtherTabs
+        ) {
+            return ActionRiskLevel::High;
+        }
+        if let Some(label) = target_label {
+            let lower = label.to_ascii_lowercase();
+            if self
+                .cfg
+                .risky_labels
+                .iter()
+                .any(|kw| lower.contains(&kw.to_ascii_lowercase()))
+            {
+                return ActionRiskLevel::High;
+            }
+        }
+        if req.action == ActionKind::PressKeys {
+            if let Some(keys) = req.text.as_deref() {
+                let lower = keys.to_ascii_lowercase();
+                if lower.contains("alt+f4")
+                    || lower.contains("win+r")
+                    || lower.contains("ctrl+shift+del")
+                {
+                    return ActionRiskLevel::High;
+                }
+            }
+            return ActionRiskLevel::Medium;
+        }
+        if req.action.is_potentially_destructive() {
+            return ActionRiskLevel::Medium;
+        }
+        ActionRiskLevel::Low
+    }
+
     /// Evaluate a requested action. `target_label` should be the resolved UIA/CDP element name when known.
     pub fn evaluate(&self, req: &ActionRequest, target_label: Option<&str>) -> PolicyDecision {
-        // 1. Hard-blocked executables are always denied in every mode.
-        if req.action == ActionKind::OpenApp {
+        // 1. Hard-blocked executables are always denied in every mode (both open_app and ensure_app_open).
+        if matches!(req.action, ActionKind::OpenApp | ActionKind::EnsureAppOpen) {
             if let Some(app) = req.app.as_deref() {
                 let norm = normalize_app_name(app);
                 if self
@@ -78,7 +145,10 @@ impl PolicyEngine {
         }
 
         // 2. Reject obviously dangerous URL schemes.
-        if matches!(req.action, ActionKind::OpenUrl | ActionKind::BrowserNavigate) {
+        if matches!(
+            req.action,
+            ActionKind::OpenUrl | ActionKind::BrowserNavigate | ActionKind::BrowserNewTab
+        ) {
             if let Some(url) = req.url.as_deref() {
                 let lower = url.trim().to_ascii_lowercase();
                 if lower.starts_with("javascript:")
@@ -102,11 +172,19 @@ impl PolicyEngine {
             };
         }
 
-        // 4. Observe mode blocks all mutating actions.
+        // 4. Observe mode blocks all mutating actions, while allowing read-only inspection steps.
         if self.cfg.mode == SafetyMode::Observe && req.action.is_mutating() {
             return PolicyDecision::Deny {
-                reason: format!("safety mode is 'observe' (read-only); '{}' blocked", req.action.as_str()),
+                reason: format!(
+                    "safety mode is 'observe' (read-only); '{}' blocked",
+                    req.action.as_str()
+                ),
             };
+        }
+
+        // Read-only actions are always allowed.
+        if !req.action.is_mutating() {
+            return PolicyDecision::Allow;
         }
 
         // 5. Already approved by a human (via tray, MCP client, or voice confirm).
@@ -123,6 +201,11 @@ impl PolicyEngine {
         if req.action == ActionKind::CloseWindow {
             return PolicyDecision::RequireApproval {
                 reason: "closing windows may discard unsaved work".to_string(),
+            };
+        }
+        if req.action == ActionKind::BrowserCloseOtherTabs {
+            return PolicyDecision::RequireApproval {
+                reason: "closing multiple browser tabs may discard unsaved page state".to_string(),
             };
         }
 
@@ -159,7 +242,7 @@ impl PolicyEngine {
     }
 }
 
-fn normalize_app_name(raw: &str) -> String {
+pub(crate) fn normalize_app_name(raw: &str) -> String {
     let trimmed = raw.trim().trim_matches('"');
     let base = trimmed
         .rsplit(['\\', '/'])
@@ -174,23 +257,7 @@ mod tests {
     use super::*;
 
     fn req(action: ActionKind) -> ActionRequest {
-        ActionRequest {
-            action,
-            target_ref: None,
-            window_id: None,
-            tab_id: None,
-            text: None,
-            app: None,
-            url: None,
-            args: vec![],
-            x: None,
-            y: None,
-            delta_y: None,
-            dry_run: false,
-            reason: None,
-            skip_verify: false,
-            approved_id: None,
-        }
+        ActionRequest::simple(action)
     }
 
     #[test]

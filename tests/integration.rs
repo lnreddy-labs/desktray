@@ -27,25 +27,11 @@ async fn snapshot_and_action_verify_tree_diff() {
     assert!(snap.to_compact_text().contains("@e5 Button(\"Send\")"));
 
     // Safe typing executes immediately and verifies the tree hash changed.
-    let res = engine
-        .execute(ActionRequest {
-            action: ActionKind::TypeText,
-            target_ref: Some("@e2".into()),
-            window_id: Some("1001".into()),
-            tab_id: None,
-            text: Some("alex@example.com".into()),
-            app: None,
-            url: None,
-            args: vec![],
-            x: None,
-            y: None,
-            delta_y: None,
-            dry_run: false,
-            reason: None,
-            skip_verify: false,
-            approved_id: None,
-        })
-        .await;
+    let mut req = ActionRequest::simple(ActionKind::TypeText);
+    req.target_ref = Some("@e2".into());
+    req.window_id = Some("1001".into());
+    req.text = Some("alex@example.com".into());
+    let res = engine.execute(req).await;
     assert_eq!(res.status, ActionStatus::Executed);
     let ver = res.verification.expect("expected verification");
     assert_eq!(ver.tree_changed, Some(true));
@@ -56,25 +42,10 @@ async fn confirm_mode_gates_risky_send_button_until_approved() {
     let engine = test_engine();
     let _ = engine.snapshot_desktop(Some("1001")).await.unwrap();
 
-    let res = engine
-        .execute(ActionRequest {
-            action: ActionKind::Click,
-            target_ref: Some("@e5".into()),
-            window_id: Some("1001".into()),
-            tab_id: None,
-            text: None,
-            app: None,
-            url: None,
-            args: vec![],
-            x: None,
-            y: None,
-            delta_y: None,
-            dry_run: false,
-            reason: None,
-            skip_verify: false,
-            approved_id: None,
-        })
-        .await;
+    let mut req = ActionRequest::simple(ActionKind::Click);
+    req.target_ref = Some("@e5".into());
+    req.window_id = Some("1001".into());
+    let res = engine.execute(req).await;
     assert_eq!(res.status, ActionStatus::WaitingApproval);
     let appr_id = res.approval_id.expect("expected approval_id");
 
@@ -90,47 +61,14 @@ async fn confirm_mode_gates_risky_send_button_until_approved() {
 async fn kill_switch_halts_and_resets_actions() {
     let engine = test_engine();
     engine.trigger_kill_switch("test F12").await;
-    let res = engine
-        .execute(ActionRequest {
-            action: ActionKind::OpenApp,
-            target_ref: None,
-            window_id: None,
-            tab_id: None,
-            text: None,
-            app: Some("notepad".into()),
-            url: None,
-            args: vec![],
-            x: None,
-            y: None,
-            delta_y: None,
-            dry_run: false,
-            reason: None,
-            skip_verify: true,
-            approved_id: None,
-        })
-        .await;
+    let mut req = ActionRequest::simple(ActionKind::OpenApp);
+    req.app = Some("notepad".into());
+    req.skip_verify = true;
+    let res = engine.execute(req.clone()).await;
     assert_eq!(res.status, ActionStatus::Aborted);
 
     engine.reset_kill_switch().await;
-    let res2 = engine
-        .execute(ActionRequest {
-            action: ActionKind::OpenApp,
-            target_ref: None,
-            window_id: None,
-            tab_id: None,
-            text: None,
-            app: Some("notepad".into()),
-            url: None,
-            args: vec![],
-            x: None,
-            y: None,
-            delta_y: None,
-            dry_run: false,
-            reason: None,
-            skip_verify: true,
-            approved_id: None,
-        })
-        .await;
+    let res2 = engine.execute(req).await;
     assert_eq!(res2.status, ActionStatus::Executed);
 }
 
@@ -286,25 +224,9 @@ async fn frametray_verification_matches_capture_dto_contract() {
     cfg.frametray.base_url = format!("http://{addr}");
     let engine = DeskTrayEngine::new(cfg, Storage::open_in_memory().unwrap()).unwrap();
 
-    let res = engine
-        .execute(ActionRequest {
-            action: ActionKind::OpenApp,
-            target_ref: None,
-            window_id: None,
-            tab_id: None,
-            text: None,
-            app: Some("notepad".into()),
-            url: None,
-            args: vec![],
-            x: None,
-            y: None,
-            delta_y: None,
-            dry_run: false,
-            reason: None,
-            skip_verify: false,
-            approved_id: None,
-        })
-        .await;
+    let mut req = ActionRequest::simple(ActionKind::OpenApp);
+    req.app = Some("notepad".into());
+    let res = engine.execute(req).await;
 
     server.abort();
     assert_eq!(res.status, ActionStatus::Executed);
@@ -409,25 +331,9 @@ async fn cdp_at_w_click_routes_to_cdp_and_uses_js_fallback() {
     assert!(snap.nodes.iter().any(|n| n.ref_id == "@w1"));
 
     // Calling generic `click` (NOT `browser_click`) on `@w1` must route to CDP and succeed via JS fallback!
-    let res = engine
-        .execute(ActionRequest {
-            action: ActionKind::Click,
-            target_ref: Some("@w1".into()),
-            window_id: None,
-            tab_id: None,
-            text: None,
-            app: None,
-            url: None,
-            args: vec![],
-            x: None,
-            y: None,
-            delta_y: None,
-            dry_run: false,
-            reason: None,
-            skip_verify: false,
-            approved_id: None,
-        })
-        .await;
+    let mut req = ActionRequest::simple(ActionKind::Click);
+    req.target_ref = Some("@w1".into());
+    let res = engine.execute(req).await;
 
     server.abort();
     assert_eq!(res.status, ActionStatus::Executed, "unexpected result: {res:?}");

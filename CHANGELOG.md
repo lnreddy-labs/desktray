@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.2.0] - 2027-01-01
+
+### Added
+- **Intelligent Multi-Action Execution Engine (`src/plan.rs`, `desktray_execute_plan`, `POST /api/v1/plans/execute`):** Execute multi-step desktop & browser plans locally in a single invocation with DAG `depends_on`, conditionals, `{{var}}` interpolation, local preconditions/postconditions, safe retries, timeouts, per-execution cancellation, foreground drift guard, and structured diagnostic traces.
+- **High-Performance Windows UIA3 (`src/platform/windows.rs`):** Dedicated persistent MTA COM worker thread, `IUIAutomationCacheRequest` batched property & control-pattern caching (`Name`, `AutomationId`, `ControlType`, `ClassName`, `BoundingRectangle`, `IsEnabled`, `IsOffscreen`, `RuntimeId`, pattern availability), semantic pattern-first actuation (`Invoke`, `Value`, `Text`, `Toggle`, `ExpandCollapse`, `SelectionItem`, `Scroll`, `Window`), targeted snapshot modes (`full`, `subtree`, `focused`, `element`, `incremental`), and out-of-process `SetWinEventHook` cache invalidation.
+- **Session-Scoped Persistent `@e`/`@w` Reference Registry (`src/session.rs`):** Isolates references per session and per window/tab, detects stale refs, and automatically reacquires controls (`RuntimeId -> AutomationId -> Role+Name`) without full-tree dumps.
+- **Adaptive 3-Tier Execution Strategy (`src/strategy.rs`):** Dynamically routes between Tier 1 (UIA3/Win32/CDP), Tier 2 (direct keyboard/mouse shortcuts & CDP-to-UIA fallback), and Tier 3 (visual fallback recommendation), recording strategy telemetry per step.
+- **Local Postcondition Verification & Recovery (`src/verify.rs`):** 14 zero-LLM local postcondition predicates (`window_exists`, `window_closed`, `window_focused`, `control_exists`, `control_value_equals/contains`, `document_contains/equals`, `browser_url_contains/equals`, `browser_tab_count`, `file_exists`, `element_state`, `tree_changed`) plus deterministic `RecoveryCheckpoint` support.
+- **Pooled Raw Chrome CDP (`src/cdp.rs`):** Persistent per-tab WebSocket session pool, short-TTL tab cache, tab close/activate/close-other-tabs, and fast `get_page_info`/`read_page_content` without full AX tree dumps.
+- **8 New Composable MCP Tools & REST Parity (`src/mcp.rs`, `src/api/mod.rs`):** `desktray_execute_plan`, `desktray_inspect`, `desktray_read_content`, `desktray_query_ui`, `desktray_refresh_context`, `desktray_verify`, `desktray_cancel_execution`, `desktray_diagnostics` (preserving all 14 v0.1 tools).
+- **Explicit Visual Inspection Policy (`VisualPolicy`):** `never`, `on_failure` (default — zero unnecessary screenshots), `checkpoints`, and `every_action`, preserving strict daemon separation from FrameTray.
+- **Automated 14-Scenario Benchmark Suite (`tests/benchmarks.rs`)** and comprehensive architecture/MCP documentation (`docs/ARCHITECTURE_AUDIT.md`, `docs/ARCHITECTURE.md`, `docs/MCP_GUIDE.md`, `docs/BENCHMARKS.md`).
+
+### Fixed
+- **Win32 Handle Leak in `enum_window_cb` (`src/platform/windows.rs`):** Properly calls `CloseHandle` after `OpenProcess` when querying window process names.
+- **Expanded Win32 Virtual Key Chord Table (`src/platform/windows.rs`):** Added `F1`–`F11`, arrow keys, `Home`, `End`, `PageUp`, `PageDown`, `Delete`, and `Insert`.
+
 ## [0.1.1] - 2026-12-31
 
 ### Fixed

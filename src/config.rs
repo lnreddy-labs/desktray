@@ -3,7 +3,7 @@ use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-use crate::models::{BackendKind, SafetyMode};
+use crate::models::{BackendKind, SafetyMode, VisualPolicy};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AppConfig {
@@ -17,6 +17,8 @@ pub struct AppConfig {
     pub cdp: CdpConfig,
     #[serde(default)]
     pub frametray: FrameTrayConfig,
+    #[serde(default)]
+    pub execution: ExecutionConfig,
     #[serde(default)]
     pub storage: StorageConfig,
 }
@@ -53,6 +55,12 @@ pub struct BackendConfig {
     pub max_ax_depth: usize,
     #[serde(default = "default_verify_delay_ms")]
     pub verify_delay_ms: u64,
+    #[serde(default = "default_ref_ttl_secs")]
+    pub ref_ttl_secs: u64,
+    #[serde(default = "default_snapshot_cache_ttl_ms")]
+    pub snapshot_cache_ttl_ms: u64,
+    #[serde(default = "default_true")]
+    pub enable_uia_events: bool,
 }
 
 impl Default for BackendConfig {
@@ -63,6 +71,9 @@ impl Default for BackendConfig {
             max_ax_nodes: default_max_ax_nodes(),
             max_ax_depth: default_max_ax_depth(),
             verify_delay_ms: default_verify_delay_ms(),
+            ref_ttl_secs: default_ref_ttl_secs(),
+            snapshot_cache_ttl_ms: default_snapshot_cache_ttl_ms(),
+            enable_uia_events: true,
         }
     }
 }
@@ -110,6 +121,10 @@ pub struct CdpConfig {
     pub user_data_dir: Option<PathBuf>,
     #[serde(default = "default_cdp_timeout_ms")]
     pub request_timeout_ms: u64,
+    #[serde(default = "default_cdp_pool_idle_secs")]
+    pub pool_idle_timeout_secs: u64,
+    #[serde(default = "default_cdp_tab_cache_ms")]
+    pub tab_cache_ttl_ms: u64,
 }
 
 impl Default for CdpConfig {
@@ -121,6 +136,8 @@ impl Default for CdpConfig {
             chrome_path: None,
             user_data_dir: None,
             request_timeout_ms: default_cdp_timeout_ms(),
+            pool_idle_timeout_secs: default_cdp_pool_idle_secs(),
+            tab_cache_ttl_ms: default_cdp_tab_cache_ms(),
         }
     }
 }
@@ -139,8 +156,12 @@ pub struct FrameTrayConfig {
     pub base_url: String,
     #[serde(default)]
     pub api_key: Option<String>,
-    #[serde(default = "default_true")]
+    /// Legacy single-action toggle. Prefer `visual_policy` (`on_failure`, `checkpoints`, `never`, `every_action`).
+    #[serde(default)]
     pub verify_after_action: bool,
+    /// Explicit visual inspection policy controlling when optional FrameTray captures run.
+    #[serde(default)]
+    pub visual_policy: VisualPolicy,
 }
 
 impl Default for FrameTrayConfig {
@@ -149,7 +170,54 @@ impl Default for FrameTrayConfig {
             enabled: true,
             base_url: default_frametray_url(),
             api_key: None,
-            verify_after_action: true,
+            verify_after_action: false,
+            visual_policy: VisualPolicy::OnFailure,
+        }
+    }
+}
+
+impl FrameTrayConfig {
+    /// Resolve the effective visual policy, honoring legacy `verify_after_action = true` when set.
+    pub fn effective_visual_policy(&self) -> VisualPolicy {
+        if !self.enabled {
+            return VisualPolicy::Never;
+        }
+        if self.verify_after_action && self.visual_policy == VisualPolicy::OnFailure {
+            VisualPolicy::EveryAction
+        } else {
+            self.visual_policy
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExecutionConfig {
+    #[serde(default = "default_plan_timeout_ms")]
+    pub default_plan_timeout_ms: u64,
+    #[serde(default = "default_step_timeout_ms")]
+    pub default_step_timeout_ms: u64,
+    #[serde(default = "default_max_plan_steps")]
+    pub max_plan_steps: usize,
+    #[serde(default = "default_retry_attempts")]
+    pub default_retry_attempts: u32,
+    #[serde(default = "default_retry_delay_ms")]
+    pub retry_delay_ms: u64,
+    #[serde(default = "default_true")]
+    pub guard_foreground: bool,
+    #[serde(default = "default_max_stored_executions")]
+    pub max_stored_executions: usize,
+}
+
+impl Default for ExecutionConfig {
+    fn default() -> Self {
+        Self {
+            default_plan_timeout_ms: default_plan_timeout_ms(),
+            default_step_timeout_ms: default_step_timeout_ms(),
+            max_plan_steps: default_max_plan_steps(),
+            default_retry_attempts: default_retry_attempts(),
+            retry_delay_ms: default_retry_delay_ms(),
+            guard_foreground: true,
+            max_stored_executions: default_max_stored_executions(),
         }
     }
 }
@@ -265,6 +333,11 @@ impl AppConfig {
                 self.frametray.base_url = v;
             }
         }
+        if let Ok(v) = std::env::var("DESKTRAY_VISUAL_POLICY") {
+            if let Ok(pol) = v.parse::<VisualPolicy>() {
+                self.frametray.visual_policy = pol;
+            }
+        }
         if let Ok(v) = std::env::var("DESKTRAY_DB_PATH") {
             if !v.trim().is_empty() {
                 self.storage.db_path = Some(PathBuf::from(v));
@@ -289,6 +362,14 @@ fn default_cdp_timeout_ms() -> u64 {
     5000
 }
 
+fn default_cdp_pool_idle_secs() -> u64 {
+    60
+}
+
+fn default_cdp_tab_cache_ms() -> u64 {
+    1000
+}
+
 fn default_frametray_url() -> String {
     "http://127.0.0.1:4830".to_string()
 }
@@ -307,6 +388,38 @@ fn default_max_ax_depth() -> usize {
 
 fn default_verify_delay_ms() -> u64 {
     120
+}
+
+fn default_ref_ttl_secs() -> u64 {
+    60
+}
+
+fn default_snapshot_cache_ttl_ms() -> u64 {
+    1500
+}
+
+fn default_plan_timeout_ms() -> u64 {
+    60_000
+}
+
+fn default_step_timeout_ms() -> u64 {
+    10_000
+}
+
+fn default_max_plan_steps() -> usize {
+    100
+}
+
+fn default_retry_attempts() -> u32 {
+    2
+}
+
+fn default_retry_delay_ms() -> u64 {
+    120
+}
+
+fn default_max_stored_executions() -> usize {
+    200
 }
 
 fn default_approval_ttl_secs() -> u64 {

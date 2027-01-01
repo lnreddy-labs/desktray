@@ -6,11 +6,15 @@ pub mod events;
 pub mod frametray;
 pub mod mcp;
 pub mod models;
+pub mod plan;
 pub mod platform;
 pub mod policy;
+pub mod session;
 pub mod storage;
+pub mod strategy;
 #[cfg(feature = "tray")]
 pub mod tray;
+pub mod verify;
 
 pub use config::AppConfig;
 pub use engine::DeskTrayEngine;

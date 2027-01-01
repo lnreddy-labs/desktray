@@ -25,7 +25,11 @@ use tokio::sync::RwLock;
 use uuid::Uuid;
 
 use crate::engine::DeskTrayEngine;
-use crate::models::{ActionKind, ActionRequest, SafetyMode};
+use crate::models::{
+    ActionKind, ActionRequest, ElementSelector, RefScope, SafetyMode, SnapshotMode, SnapshotRequest,
+};
+use crate::plan::ExecutionPlan;
+use crate::verify::Postcondition;
 
 pub const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
 const HEADER_MCP_SESSION_ID: &str = "mcp-session-id";
@@ -375,6 +379,11 @@ async fn handle_request(
                             "uri": "desktray://audit/recent",
                             "name": "Recent Audit Log",
                             "mimeType": "application/json"
+                        },
+                        {
+                            "uri": "desktray://diagnostics/recent",
+                            "name": "Recent Execution Diagnostics & Cache Metrics",
+                            "mimeType": "application/json"
                         }
                     ]
                 }),
@@ -398,6 +407,7 @@ async fn handle_request(
                     .engine
                     .list_audit(50)
                     .map(|a| json!({ "audit": a })),
+                "desktray://diagnostics/recent" => Ok(state.engine.get_diagnostics(None, 20).await),
                 _ => {
                     return (
                         Some(JsonRpcResponse::err(
@@ -435,6 +445,10 @@ async fn handle_request(
                 json!({
                     "prompts": [
                         {
+                            "name": "execute_workflow_plan",
+                            "description": "Inspect target app capabilities and execute a multi-step desktop workflow in a single local plan with postconditions and zero unnecessary screenshots."
+                        },
+                        {
                             "name": "operate_window",
                             "description": "Inspect a Windows app with a compact @e ref graph and act safely step-by-step."
                         },
@@ -460,9 +474,135 @@ async fn handle_request(
 
 pub fn tool_definitions() -> Vec<Value> {
     vec![
+        // --- High-level composable vNext tools (preferred for low-latency batch automation) ---
+        json!({
+            "name": "desktray_execute_plan",
+            "description": "Execute a structured multi-step desktop/browser action plan locally in ONE invocation with step dependencies, conditionals, variable interpolation, local postcondition verification, safe retries, and concise structured reporting (no intermediate LLM calls, zero unnecessary screenshots).",
+            "inputSchema": {
+                "type": "object",
+                "required": ["actions"],
+                "properties": {
+                    "plan_id": { "type": "string" },
+                    "session_id": { "type": "string", "description": "Session ID for persistent @e/@w reference reuse across calls." },
+                    "application": { "type": "string", "description": "Target application name/hint for foreground safety guard and default ensure_app_open." },
+                    "window_id": { "type": "string" },
+                    "tab_id": { "type": "string" },
+                    "stop_on_failure": { "type": "boolean", "default": true },
+                    "timeout_ms": { "type": "integer" },
+                    "visual_policy": { "type": "string", "enum": ["never", "on_failure", "checkpoints", "every_action"] },
+                    "guard_foreground": { "type": "boolean" },
+                    "dry_run": { "type": "boolean" },
+                    "approved_id": { "type": "string" },
+                    "initial_vars": { "type": "object" },
+                    "actions": {
+                        "type": "array",
+                        "description": "Ordered list of plan steps with id, action (or type), target_ref/selector, depends_on, condition, preconditions, postconditions, retry, timeout_ms, save_output_as.",
+                        "items": { "type": "object" }
+                    }
+                }
+            }
+        }),
+        json!({
+            "name": "desktray_inspect",
+            "description": "Inspect an application or window: returns process ownership, available automation mechanisms (uia3, win32, cdp, keyboard_mouse), supported UIA3 patterns, recommended strategy tier, and optional targeted snapshot (omits verbose UI trees by default).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "window_id": { "type": "string" },
+                    "app": { "type": "string", "description": "App process name or title substring (e.g. 'notepad', 'chrome')." },
+                    "session_id": { "type": "string" },
+                    "include_snapshot": { "type": "boolean", "default": false },
+                    "mode": { "type": "string", "enum": ["full", "subtree", "focused", "element", "incremental"], "default": "focused" }
+                }
+            }
+        }),
+        json!({
+            "name": "desktray_read_content",
+            "description": "Read active document, control, or browser page text content directly via semantic UIA3 TextPattern/ValuePattern or CDP without screenshots or full tree dumps.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target_ref": { "type": "string" },
+                    "selector": { "type": "object" },
+                    "window_id": { "type": "string" },
+                    "tab_id": { "type": "string" },
+                    "session_id": { "type": "string" }
+                }
+            }
+        }),
+        json!({
+            "name": "desktray_query_ui",
+            "description": "Query targeted UI controls by role, name, name_contains, automation_id, class_name, or focused_only without returning the entire UI tree.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "ref_id": { "type": "string" },
+                    "role": { "type": "string" },
+                    "name": { "type": "string" },
+                    "name_contains": { "type": "string" },
+                    "automation_id": { "type": "string" },
+                    "class_name": { "type": "string" },
+                    "index": { "type": "integer" },
+                    "scope": { "type": "string", "enum": ["desktop", "browser"] },
+                    "window_id": { "type": "string" },
+                    "tab_id": { "type": "string" },
+                    "session_id": { "type": "string" },
+                    "focused_only": { "type": "boolean", "default": false },
+                    "force_refresh": { "type": "boolean", "default": false }
+                }
+            }
+        }),
+        json!({
+            "name": "desktray_refresh_context",
+            "description": "Refresh or invalidate cached @e/@w references, snapshots, and optional browser CDP tab caches for a session or window.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "session_id": { "type": "string" },
+                    "window_id": { "type": "string" },
+                    "include_browser": { "type": "boolean", "default": true }
+                }
+            }
+        }),
+        json!({
+            "name": "desktray_verify",
+            "description": "Verify one or more local postconditions (window_exists, window_closed, window_focused, control_exists, control_value_equals, document_contains, document_equals, browser_url_contains, browser_tab_count, file_exists, element_state) without taking screenshots.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["checks"],
+                "properties": {
+                    "checks": { "type": "array", "items": { "type": "object" } },
+                    "window_id": { "type": "string" },
+                    "tab_id": { "type": "string" }
+                }
+            }
+        }),
+        json!({
+            "name": "desktray_cancel_execution",
+            "description": "Cancel an active batch execution by execution_id (or cancel all active executions if omitted).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "execution_id": { "type": "string" },
+                    "reason": { "type": "string" }
+                }
+            }
+        }),
+        json!({
+            "name": "desktray_diagnostics",
+            "description": "Retrieve structured execution trace, strategy telemetry, UIA call counts, and session cache metrics for an execution_id or recent executions.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "execution_id": { "type": "string" },
+                    "limit": { "type": "integer", "default": 10 }
+                }
+            }
+        }),
+        // --- Core v0.1 tools preserved for 100% backward compatibility ---
         json!({
             "name": "desktray_status",
-            "description": "Return DeskTray status: backend, safety mode, kill-switch state, CDP & FrameTray reachability, and pending approvals.",
+            "description": "Return DeskTray status: backend, safety mode, kill-switch state, active sessions/executions, visual policy, CDP & FrameTray reachability, and pending approvals.",
             "inputSchema": { "type": "object", "properties": {} }
         }),
         json!({
@@ -472,23 +612,29 @@ pub fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "desktray_snapshot_window",
-            "description": "Capture a compact, token-efficient UIA3 ref-indexed action graph (@e1, @e2, ...) for the active or specified window.",
+            "description": "Capture a compact, token-efficient UIA3 ref-indexed action graph (@e1, @e2, ...) for the active or specified window. Supports targeted mode (full, subtree, focused, element, incremental) and compact-only output.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "window_id": { "type": "string", "description": "Optional window ID from desktray_list_windows. Defaults to foreground window." }
+                    "window_id": { "type": "string", "description": "Optional window ID from desktray_list_windows. Defaults to foreground window." },
+                    "session_id": { "type": "string" },
+                    "mode": { "type": "string", "enum": ["full", "subtree", "focused", "element", "incremental"] },
+                    "force_refresh": { "type": "boolean" },
+                    "include_nodes": { "type": "boolean", "description": "Include raw JSON nodes array alongside compact text (default true for compatibility; set false for minimal tokens)." }
                 }
             }
         }),
         json!({
             "name": "desktray_act",
-            "description": "Execute a desktop or browser action (click, type_text, set_value, invoke, press_keys, scroll, focus_window, close_window, browser_click, browser_type, browser_navigate) through DeskTray's safety policy and FrameTray verification.",
+            "description": "Execute a single desktop or browser action through DeskTray's adaptive 3-tier strategy and local safety policy.",
             "inputSchema": {
                 "type": "object",
                 "required": ["action"],
                 "properties": {
                     "action": { "type": "string" },
                     "target_ref": { "type": "string", "description": "Element ref from snapshot (@eN for desktop, @wN for Chrome CDP)." },
+                    "selector": { "type": "object", "description": "Optional semantic selector (role, name, automation_id) to act without a prior full snapshot." },
+                    "session_id": { "type": "string" },
                     "window_id": { "type": "string" },
                     "tab_id": { "type": "string" },
                     "text": { "type": "string" },
@@ -539,7 +685,10 @@ pub fn tool_definitions() -> Vec<Value> {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "tab_id": { "type": "string" }
+                    "tab_id": { "type": "string" },
+                    "session_id": { "type": "string" },
+                    "force_refresh": { "type": "boolean" },
+                    "include_nodes": { "type": "boolean" }
                 }
             }
         }),
@@ -606,19 +755,133 @@ pub fn tool_definitions() -> Vec<Value> {
 
 async fn call_tool(engine: &DeskTrayEngine, name: &str, args: Value) -> Result<Value> {
     match name {
+        "desktray_execute_plan" => {
+            let plan: ExecutionPlan = serde_json::from_value(args)?;
+            let report = engine.execute_plan(plan).await;
+            Ok(serde_json::to_value(report)?)
+        }
+        "desktray_inspect" => {
+            let wid = args.get("window_id").and_then(Value::as_str);
+            let app = args.get("app").and_then(Value::as_str);
+            let sid = args.get("session_id").and_then(Value::as_str);
+            let include_snap = args
+                .get("include_snapshot")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let mode: SnapshotMode = args
+                .get("mode")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or(SnapshotMode::Focused);
+            engine
+                .inspect_target(wid, app, sid, include_snap, mode)
+                .await
+        }
+        "desktray_read_content" => {
+            let target_ref = args.get("target_ref").and_then(Value::as_str);
+            let selector: Option<ElementSelector> = args
+                .get("selector")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok());
+            let wid = args.get("window_id").and_then(Value::as_str);
+            let tid = args.get("tab_id").and_then(Value::as_str);
+            let sid = args.get("session_id").and_then(Value::as_str);
+            engine
+                .read_content(target_ref, selector.as_ref(), wid, tid, sid)
+                .await
+        }
+        "desktray_query_ui" => {
+            let selector: ElementSelector = serde_json::from_value(args.clone()).unwrap_or_default();
+            let scope: Option<RefScope> = args
+                .get("scope")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok());
+            let wid = args.get("window_id").and_then(Value::as_str);
+            let tid = args.get("tab_id").and_then(Value::as_str);
+            let sid = args.get("session_id").and_then(Value::as_str);
+            let focused_only = args
+                .get("focused_only")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let force_refresh = args
+                .get("force_refresh")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            engine
+                .query_ui(selector, scope, wid, tid, sid, focused_only, force_refresh)
+                .await
+        }
+        "desktray_refresh_context" => {
+            let sid = args.get("session_id").and_then(Value::as_str);
+            let wid = args.get("window_id").and_then(Value::as_str);
+            let include_browser = args
+                .get("include_browser")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            Ok(engine.refresh_context(sid, wid, include_browser).await)
+        }
+        "desktray_verify" => {
+            let checks: Vec<Postcondition> = serde_json::from_value(
+                args.get("checks")
+                    .cloned()
+                    .context("missing 'checks' array")?,
+            )?;
+            let wid = args.get("window_id").and_then(Value::as_str);
+            let tid = args.get("tab_id").and_then(Value::as_str);
+            let report = engine.verify_postconditions(checks, wid, tid).await;
+            Ok(serde_json::to_value(report)?)
+        }
+        "desktray_cancel_execution" => {
+            let eid = args.get("execution_id").and_then(Value::as_str);
+            let reason = args.get("reason").and_then(Value::as_str);
+            Ok(engine.cancel_execution(eid, reason).await)
+        }
+        "desktray_diagnostics" => {
+            let eid = args.get("execution_id").and_then(Value::as_str);
+            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(10) as usize;
+            Ok(engine.get_diagnostics(eid, limit).await)
+        }
         "desktray_status" => Ok(serde_json::to_value(engine.status().await)?),
         "desktray_list_windows" => Ok(json!({ "windows": engine.list_windows().await? })),
         "desktray_snapshot_window" => {
-            let wid = args.get("window_id").and_then(Value::as_str);
-            let snap = engine.snapshot_desktop(wid).await?;
-            Ok(json!({
+            let wid = args.get("window_id").and_then(Value::as_str).map(String::from);
+            let sid = args.get("session_id").and_then(Value::as_str).map(String::from);
+            let mode: SnapshotMode = args
+                .get("mode")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or(SnapshotMode::Full);
+            let force_refresh = args
+                .get("force_refresh")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let include_nodes = args
+                .get("include_nodes")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let snap = engine
+                .snapshot_desktop_scoped(SnapshotRequest {
+                    window_id: wid,
+                    session_id: sid,
+                    mode,
+                    force_refresh,
+                    ..Default::default()
+                })
+                .await?;
+            let mut out = json!({
                 "snapshot_id": snap.snapshot_id,
                 "target_id": snap.target_id,
                 "title": snap.title,
                 "tree_hash": snap.tree_hash,
+                "scope_mode": snap.scope_mode,
+                "from_cache": snap.from_cache,
+                "uia_calls": snap.uia_calls,
                 "compact": snap.to_compact_text(),
-                "nodes": snap.nodes,
-            }))
+            });
+            if include_nodes {
+                out["nodes"] = serde_json::to_value(snap.nodes)?;
+            }
+            Ok(out)
         }
         "desktray_act" => {
             let req: ActionRequest = serde_json::from_value(args)?;
@@ -641,23 +904,10 @@ async fn call_tool(engine: &DeskTrayEngine, name: &str, args: Value) -> Result<V
                 })
                 .unwrap_or_default();
             let dry_run = args.get("dry_run").and_then(Value::as_bool).unwrap_or(false);
-            let req = ActionRequest {
-                action: ActionKind::OpenApp,
-                target_ref: None,
-                window_id: None,
-                tab_id: None,
-                text: None,
-                app: Some(app),
-                url: None,
-                args: app_args,
-                x: None,
-                y: None,
-                delta_y: None,
-                dry_run,
-                reason: None,
-                skip_verify: false,
-                approved_id: None,
-            };
+            let mut req = ActionRequest::simple(ActionKind::OpenApp);
+            req.app = Some(app);
+            req.args = app_args;
+            req.dry_run = dry_run;
             Ok(serde_json::to_value(engine.execute(req).await)?)
         }
         "desktray_open_url" => {
@@ -667,37 +917,38 @@ async fn call_tool(engine: &DeskTrayEngine, name: &str, args: Value) -> Result<V
                 .map(str::to_string)
                 .context("missing 'url'")?;
             let dry_run = args.get("dry_run").and_then(Value::as_bool).unwrap_or(false);
-            let req = ActionRequest {
-                action: ActionKind::OpenUrl,
-                target_ref: None,
-                window_id: None,
-                tab_id: None,
-                text: None,
-                app: None,
-                url: Some(url),
-                args: vec![],
-                x: None,
-                y: None,
-                delta_y: None,
-                dry_run,
-                reason: None,
-                skip_verify: false,
-                approved_id: None,
-            };
+            let mut req = ActionRequest::simple(ActionKind::OpenUrl);
+            req.url = Some(url);
+            req.dry_run = dry_run;
             Ok(serde_json::to_value(engine.execute(req).await)?)
         }
         "desktray_browser_tabs" => Ok(json!({ "tabs": engine.list_browser_tabs().await? })),
         "desktray_browser_snapshot" => {
             let tab_id = args.get("tab_id").and_then(Value::as_str);
-            let snap = engine.snapshot_browser(tab_id).await?;
-            Ok(json!({
+            let sid = args.get("session_id").and_then(Value::as_str);
+            let force_refresh = args
+                .get("force_refresh")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let include_nodes = args
+                .get("include_nodes")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let snap = engine
+                .snapshot_browser_scoped(tab_id, sid, force_refresh)
+                .await?;
+            let mut out = json!({
                 "snapshot_id": snap.snapshot_id,
                 "target_id": snap.target_id,
                 "title": snap.title,
                 "tree_hash": snap.tree_hash,
+                "from_cache": snap.from_cache,
                 "compact": snap.to_compact_text(),
-                "nodes": snap.nodes,
-            }))
+            });
+            if include_nodes {
+                out["nodes"] = serde_json::to_value(snap.nodes)?;
+            }
+            Ok(out)
         }
         "desktray_list_approvals" => {
             let only_pending = !args.get("all").and_then(Value::as_bool).unwrap_or(false);

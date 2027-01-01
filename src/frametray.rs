@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use std::time::Duration;
 
 use crate::config::FrameTrayConfig;
+use crate::models::VisualPolicy;
 
 #[derive(Debug, Clone)]
 pub struct CaptureSummary {
@@ -35,8 +36,16 @@ impl FrameTrayClient {
         &self.cfg.base_url
     }
 
+    pub fn is_enabled(&self) -> bool {
+        self.cfg.enabled
+    }
+
+    pub fn visual_policy(&self) -> VisualPolicy {
+        self.cfg.effective_visual_policy()
+    }
+
     pub fn verify_enabled(&self) -> bool {
-        self.cfg.enabled && self.cfg.verify_after_action
+        self.cfg.enabled && self.cfg.effective_visual_policy() == VisualPolicy::EveryAction
     }
 
     pub async fn is_reachable(&self) -> bool {
@@ -54,12 +63,39 @@ impl FrameTrayClient {
             .unwrap_or(false)
     }
 
-    /// Ask FrameTray for a quick screenshot snapshot for visual verification (`POST /api/v1/capture`).
-    /// Returns `None` if FrameTray is disabled, unreachable, or returns an error.
+    /// Ask FrameTray for a verification frame only when legacy `EveryAction` policy is active.
     pub async fn capture_verification_frame(&self, label: &str) -> Option<CaptureSummary> {
         if !self.verify_enabled() {
             return None;
         }
+        self.capture_now(label).await
+    }
+
+    /// Request an optional visual capture if allowed by the active `VisualPolicy` and trigger reason.
+    /// Always returns `None` cleanly if FrameTray is disabled or unreachable.
+    pub async fn capture_for_policy(
+        &self,
+        policy: VisualPolicy,
+        is_failure: bool,
+        is_checkpoint: bool,
+        label: &str,
+    ) -> Option<CaptureSummary> {
+        if !self.cfg.enabled {
+            return None;
+        }
+        let should_capture = match policy {
+            VisualPolicy::Never => false,
+            VisualPolicy::OnFailure => is_failure,
+            VisualPolicy::Checkpoints => is_checkpoint || is_failure,
+            VisualPolicy::EveryAction => true,
+        };
+        if !should_capture {
+            return None;
+        }
+        self.capture_now(label).await
+    }
+
+    async fn capture_now(&self, label: &str) -> Option<CaptureSummary> {
         let url = format!("{}/api/v1/capture", self.cfg.base_url.trim_end_matches('/'));
         // Note: omit `save_to_session` (FrameTray expects `Option<Uuid>`, not `bool`).
         let mut req = self.http.post(&url).json(&json!({

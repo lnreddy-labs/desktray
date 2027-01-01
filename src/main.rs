@@ -219,23 +219,13 @@ fn main() -> Result<()> {
         } => rt.block_on(async move {
             let storage = Storage::open(&cfg.resolved_db_path())?;
             let engine = DeskTrayEngine::new(cfg, storage)?;
-            let req = ActionRequest {
-                action,
-                target_ref: r#ref,
-                window_id: None,
-                tab_id: None,
-                text,
-                app,
-                url,
-                args: vec![],
-                x: None,
-                y: None,
-                delta_y: None,
-                dry_run,
-                reason: Some("cli".into()),
-                skip_verify: false,
-                approved_id: None,
-            };
+            let mut req = ActionRequest::simple(action);
+            req.target_ref = r#ref;
+            req.text = text;
+            req.app = app;
+            req.url = url;
+            req.dry_run = dry_run;
+            req.reason = Some("cli".into());
             let res = engine.execute(req).await;
             println!("{}", serde_json::to_string_pretty(&res)?);
             Ok(())
